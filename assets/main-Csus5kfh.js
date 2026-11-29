@@ -194,7 +194,7 @@ import{A as e,J as t,i as n,o as r}from"./settingsStore-Csv37KDq.js";(function()
       <div class="lbl">4키 노트 생성</div>\r
       <div class="cardbody">\r
       <div class="field">\r
-        <small class="help">통합 규칙 설정 — 비워 두면 곡 전체, 난이도 기본 밀도를 씁니다. 노트는 구간 시작 2초 뒤부터 끝 1초 전까지만 놓입니다.</small>\r
+        <small class="help">구간을 비우면 곡 전체의 첫 유효 강세부터 생성합니다. 구간을 지정하면 시작 후 2초부터 생성합니다. 두 경우 모두 끝 1초는 비워 둡니다.</small>\r
         <div class="row"><label>구간 시작(초) <input id="rangeStart" class="num small" type="number" min="0" step="0.1" placeholder="0"></label>\r
         <label>구간 끝(초) <input id="rangeEnd" class="num small" type="number" min="0" step="0.1" placeholder="곡 끝"></label></div>\r
       </div>\r
