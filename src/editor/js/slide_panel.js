@@ -2,7 +2,7 @@ import { RESOLUTION } from '../../core/schema.ts';
 import { hasSlidePoints, SLIDE_PREVIEW_MESSAGE } from '../../core/slidePoints.ts';
 import { updateSelected } from './actions.js';
 import { FOUR_KEY_LABELS } from './edit_rules.js';
-import { addSlidePoint, applySlidePreset, editableSlidePoints, editSlidePoint, SLIDE_PRESETS } from './slide_edit.ts';
+import { addSlidePoint, applySlidePreset, editableSlidePoints, editSlidePoint, slidePointGapWarning, SLIDE_PRESETS } from './slide_edit.ts';
 import { gridStep, notes, S, selectedNote, status } from './state.js';
 
 let timeUnit = 'tick';
@@ -54,7 +54,7 @@ export function renderSlidePanel(host, note) {
     </div>
     <small class="help">프리셋은 시작 레인과 경유점 목록을 바꿀 수 있습니다.</small>
     ${hasSlidePoints(notes()) ? `<p class="help">${SLIDE_PREVIEW_MESSAGE} 슬라이드 판정과 렌더링 지원을 준비 중입니다.</p>` : ''}
-    <small class="help slide-feedback" role="status"></small>`;
+    <small class="help slide-feedback" role="status">${order ? slidePointGapWarning(note, order.map(({ point }) => point), S.map) : ''}</small>`;
   host.append(panel);
 
   const feedback = panel.querySelector('.slide-feedback');

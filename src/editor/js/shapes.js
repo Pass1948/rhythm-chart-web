@@ -6,7 +6,7 @@ import { theme } from './theme.js';
 export const COLORS = theme;
 
 // 사선과 직각 슬라이드는 두 타임라인에서 같은 몸통·손잡이·마커를 사용한다.
-export function drawSlideHold(ctx, path, width, selected, pasteColor) {
+export function drawSlideHold(ctx, path, width, selected, pasteColor, display) {
   const { vertices, corners, markers } = path;
   const head = vertices[0];
   const tail = vertices[vertices.length - 1];
@@ -32,12 +32,14 @@ export function drawSlideHold(ctx, path, width, selected, pasteColor) {
 
   ctx.fillStyle = selected ? theme.selectOuter : theme.holdLine;
   for (const { x, y } of [head, tail, ...corners]) ctx.fillRect(x - 3, y - 3, 6, 6);
-  for (const { x, y } of markers) {
+  for (const [index, { x, y }] of markers.entries()) {
+    const active = index === display?.marker;
     ctx.beginPath();
-    ctx.arc(x, y, 4, 0, Math.PI * 2);
+    ctx.arc(x, y, active ? 7 : 4, 0, Math.PI * 2);
+    ctx.fillStyle = active && display.warn ? theme.warnDark : selected ? theme.selectOuter : theme.holdLine;
     ctx.fill();
     ctx.strokeStyle = theme.selectInner;
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = active ? 2 : 1.5;
     ctx.stroke();
   }
   ctx.restore();

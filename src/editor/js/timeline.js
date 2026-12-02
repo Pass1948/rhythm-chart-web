@@ -1,9 +1,10 @@
 // 가로 타임라인(음원 카드): 파형, 소리 시작 지점, 좌/우 노트, 마디선, 재생 위치, 세로 편집기 현재 구간.
 // 09: 폭 1024px 이상(PC)에서는 왼쪽·오른쪽 "노트 줄" 안에서만 오른쪽 채보 편집과 같은 방식으로 노트를 편집한다
 //     (도구는 S.tool 하나를 같이 쓰고, 데이터 변경은 note_ops.js 의 같은 함수). 눈금자·파형·소리 시작 지점 영역을 누르면 지금처럼 재생 위치 이동.
-//     폰·태블릿(폭 1024 미만)은 보기 전용 그대로.
+//     좁은 화면에서는 재생 위치 이동과 선택한 슬라이드 경유점 조작을 지원한다.
 import { COLORS, drawBurst, drawSlideHold } from './shapes.js';
 import { slideGeometry } from './slide_edit.ts';
+import { SlideTimelinePoints } from './slide_timeline.js';
 import { theme } from './theme.js';
 import { idsInArea, isLong, noteEnd, snapTick, toggleId } from './edit_rules.js';
 import { addTapAt, applyDragPatch, applyGroupMove, createDrag, finishCreateNote, movePatch, resizeEndPatch, resizeStartPatch } from './note_ops.js';
@@ -20,11 +21,17 @@ export class Timeline {
     this.h = 0;
     this.drag = null;
     this.L = layoutFor(BASE_H);
+    this.slidePoints = new SlideTimelinePoints(canvas, {
+      path: (note) => this.slidePath(note),
+      contains: (x, y) => x >= LEFT && x <= this.w && inLaneArea(y, this.L),
+      axes: (x, y) => ({ time: x, lane: y }),
+      tickAt: (x) => this.tickOfX(x),
+      laneAt: (y) => laneAtY(y, this.L),
+    });
     canvas.addEventListener('pointerdown', (e) => this.onDown(e));
     canvas.addEventListener('pointermove', (e) => this.onMove(e));
     canvas.addEventListener('pointerup', (e) => this.onUp(e));
     canvas.addEventListener('pointercancel', (e) => this.onUp(e));
-    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.resize();
@@ -71,6 +78,13 @@ export class Timeline {
     return S.map.audioMsToTick(this.msOfX(x));
   }
 
+  slidePath(note) {
+    const { LANE_Y, LANE_H } = this.L;
+    return LANE_Y.length === 4 && note.slide_points?.length
+      ? slideGeometry(note, (tick, lane) => ({ x: this.xOfTick(tick), y: LANE_Y[lane] + LANE_H / 2 }))
+      : null;
+  }
+
   // 편집을 켤 수 있는 화면인가(PC 폭). 아니면 보기 전용
   editOn() {
     return timelineEditEnabled(window.innerWidth) && !S.paste;
@@ -83,18 +97,29 @@ export class Timeline {
   }
 
   onDown(e) {
-    if (!S.chart || e.button !== 0) return;
+    if (!S.chart || e.button !== 0 || this.drag) return;
     this.ensureLayout();
+    if (this.slidePoints.start(e)) return;
     const x = e.offsetX;
     const y = e.offsetY;
-    // 노트 줄 밖(눈금자·파형·소리 시작 지점·이름 칸)이거나 보기 전용이면 재생 위치 이동
-    if (!this.editOn() || x < LEFT || !inLaneArea(y, this.L)) {
+    // 노트 줄 밖과 좁은 화면의 일반 클릭은 재생 위치 이동으로 처리한다.
+    const inLanes = x >= LEFT && inLaneArea(y, this.L);
+    const edit = this.editOn();
+    const addPoint = !edit && !e.shiftKey && this.slidePoints.emptyTarget(x, y);
+    const hit = (edit && inLanes) || addPoint ? hitNote(notes(), x, y, (t) => this.xOfTick(t), this.L) : null;
+    if (addPoint && !hit) {
+      this.canvas.setPointerCapture(e.pointerId);
+      this.drag = { mode: 'slide-empty', pointerId: e.pointerId, x0: x, y0: y, moved: false };
+      return;
+    }
+    if (!edit || !inLanes) {
+      this.slidePoints.clearPending();
       this.hooks.seek(this.msOfX(x));
       return;
     }
     this.canvas.setPointerCapture(e.pointerId);
     const lane = laneAtY(y, this.L);
-    const hit = hitNote(notes(), x, y, (t) => this.xOfTick(t), this.L);
+    if (hit || S.tool !== 'select' || e.shiftKey) this.slidePoints.clearPending();
     const before = snapshot();
     if (S.tool === 'select') {
       if (!hit) {
@@ -126,6 +151,7 @@ export class Timeline {
   }
 
   onMove(e) {
+    if (this.slidePoints.move(e)) return;
     if (!S.chart) return;
     const d = this.drag;
     if (!d) {
@@ -133,6 +159,10 @@ export class Timeline {
       return;
     }
     const step = e.shiftKey ? 0 : gridStep();
+    if (d.mode === 'slide-empty') {
+      if (d.pointerId === e.pointerId && Math.hypot(e.offsetX - d.x0, e.offsetY - d.y0) > 8) d.moved = true;
+      return;
+    }
     if (d.mode === 'marquee') {
       d.x1 = e.offsetX;
       d.y1 = e.offsetY;
@@ -165,15 +195,30 @@ export class Timeline {
   }
 
   async onUp(e) {
+    if (this.slidePoints.finish(e)) return;
     const d = this.drag;
+    if (d?.mode === 'slide-empty' && d.pointerId !== e.pointerId) return;
     this.drag = null;
     if (!d) return;
     try { this.canvas.releasePointerCapture(e.pointerId); } catch (err) { /* 이미 해제됨 */ }
+    if (d.mode === 'slide-empty') {
+      if (d.moved || e.type === 'pointercancel') {
+        this.slidePoints.clearPending();
+        return;
+      }
+      const seek = () => this.hooks.seek(this.msOfX(e.offsetX));
+      if (!this.slidePoints.clickEmpty(e.offsetX, e.offsetY, e.pointerType, seek)) seek();
+      return;
+    }
     if (d.mode === 'marquee') {
       if (!d.moved) {
+        if (e.type === 'pointercancel') return;
+        if (!d.shift && this.slidePoints.clickEmpty(e.offsetX, e.offsetY, e.pointerType)) return;
+        this.slidePoints.clearPending();
         if (!d.shift) setSelection([]); // 영역이 아주 작으면 "빈 곳 클릭 = 선택 해제"
         return;
       }
+      this.slidePoints.clearPending();
       const pad = this.tickOfX(this.xOfTick(0) + tapRadius(this.L)) - this.tickOfX(this.xOfTick(0));
       const hit = idsInArea(notes(), marqueeArea(d, this.L, (x) => this.tickOfX(x), Math.abs(pad)));
       const ids = d.shift ? [...new Set([...d.base, ...hit])] : hit;
@@ -193,6 +238,7 @@ export class Timeline {
 
   // 마우스 모양: 노트 줄 안에서만 편집 모양. 롱노트·연타의 앞뒤 끝은 좌우 크기 조절 모양
   updateCursor(e) {
+    if (this.slidePoints.updateHover(e)) return;
     let cursor = 'default';
     if (this.editOn() && e.offsetX >= LEFT && inLaneArea(e.offsetY, this.L)) {
       if (S.tool === 'select') {
@@ -207,6 +253,7 @@ export class Timeline {
 
   onWheel(e) {
     e.preventDefault();
+    this.slidePoints.clearPending();
     S.tl.start += (e.deltaY > 0 ? 1 : -1) * S.tl.span * 0.15;
     this.clamp();
     emit('view');
@@ -389,14 +436,14 @@ export class Timeline {
         if (sel) this.selectBox(c, x0 - rr, cy - rr, rr * 2, rr * 2);
       } else {
         const { LANE_Y, LANE_H } = this.L;
-        const path = LANE_Y.length === 4 && n.slide_points?.length && slideGeometry(n, (tick, lane) =>
-          ({ x: this.xOfTick(tick), y: LANE_Y[lane] + LANE_H / 2 }));
+        const display = this.slidePoints.display(n);
+        const path = this.slidePath(display ? { ...n, slide_points: display.points } : n);
         if (path) {
           c.save();
           c.beginPath();
           c.rect(LEFT, LANE_Y[0], this.w - LEFT, LANE_Y[3] + LANE_H - LANE_Y[0]);
           c.clip();
-          drawSlideHold(c, path, hh * 2, sel);
+          drawSlideHold(c, path, hh * 2, sel, undefined, display);
           c.restore();
           continue;
         }

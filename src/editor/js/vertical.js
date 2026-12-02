@@ -3,6 +3,7 @@
 import { FOUR_KEY_LABELS, LANE_BOTH, MIN_LONG_TICKS, burstCountForLength, burstLengthForCount, clampBurstCount, fitBurstLength, idsInArea, isLong, noteEnd, snapTick, toggleId, tryAdd, tryMoveGroup, tryUpdate, unionIds, burstRate } from './edit_rules.js';
 import { COLORS, drawBurst, drawHold, drawHoldBar, drawSlideHold, drawTap, drawTapBar } from './shapes.js';
 import { hitSlide, slideGeometry } from './slide_edit.ts';
+import { SlideTimelinePoints } from './slide_timeline.js';
 import { barHeight, circleRadius, longHitHalfW, noteDrawWidth, tapHit, tapOutlineHalf, tapPadPx } from './note_shape.js';
 import { fillWavePixels, stripWidth, waveColors } from './wave_strip.js';
 import { theme } from './theme.js';
@@ -28,12 +29,18 @@ export class VerticalEditor {
     this.hover = null;
     this.w = 0;
     this.h = 0;
+    this.slidePoints = new SlideTimelinePoints(canvas, {
+      path: (note) => this.slidePath(note),
+      contains: (x, y) => x >= GUTTER && x <= this.right && y >= PAD_TOP && y <= this.h - PAD_BOTTOM,
+      axes: (x, y) => ({ time: y, lane: x }),
+      tickAt: (y) => this.tickOfY(y),
+      laneAt: (x) => this.laneOfX(x),
+    });
     canvas.addEventListener('pointerdown', (e) => this.onDown(e));
     canvas.addEventListener('pointermove', (e) => this.onMove(e));
     canvas.addEventListener('pointerup', (e) => this.onUp(e));
     canvas.addEventListener('pointercancel', (e) => this.onUp(e));
     canvas.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
-    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('pointerleave', () => { this.pasteHover = null; });
     this.pasteHover = null;   // 붙여넣기 미리보기: 마우스 위치 {x, y, shift} (편집기 밖이면 null)
     this.pasteCache = null;
@@ -128,6 +135,7 @@ export class VerticalEditor {
 
   onWheel(e) {
     e.preventDefault();
+    this.slidePoints.clearPending();
     if (e.ctrlKey) {
       const center = this.msOfY(e.offsetY);
       const factor = e.deltaY > 0 ? 1.2 : 1 / 1.2;
@@ -160,12 +168,12 @@ export class VerticalEditor {
       : null;
   }
 
-  drawSlide(c, path, n, selected, pasteColor) {
+  drawSlide(c, path, n, selected, pasteColor, display) {
     c.save();
     c.beginPath();
     c.rect(GUTTER, PAD_TOP, this.right - GUTTER, this.h - PAD_TOP - PAD_BOTTOM);
     c.clip();
-    drawSlideHold(c, path, Math.max(5, Math.min(12, this.barWidth(n) / 3)), selected, pasteColor);
+    drawSlideHold(c, path, Math.max(5, Math.min(12, this.barWidth(n) / 3)), selected, pasteColor, display);
     c.restore();
   }
 
@@ -176,8 +184,9 @@ export class VerticalEditor {
       if (bar) drawTapBar(c, g.cx, g.y0, this.barWidth(n), barHeight(S.view.span), sel);
       else drawTap(c, g.cx, g.y0, circleRadius(this.laneW), sel);
     } else if (n.type === 'hold') {
-      const path = this.slidePath(n);
-      if (path) this.drawSlide(c, path, n, sel);
+      const display = sel ? this.slidePoints.display(n) : null;
+      const path = this.slidePath(display ? { ...n, slide_points: display.points } : n);
+      if (path) this.drawSlide(c, path, n, sel, undefined, display);
       else if (bar) drawHoldBar(c, g.cx, g.y0, g.y1, this.barWidth(n), barHeight(S.view.span), sel);
       else drawHold(c, g.cx, g.y0, g.y1, this.barWidth(n), sel);
     } else {
@@ -222,10 +231,12 @@ export class VerticalEditor {
 
   // ---------- 마우스 조작 ----------
   onDown(e) {
-    if (e.button !== 0 || !S.chart) return;
+    if (e.button !== 0 || !S.chart || this.drag) return;
+    if (this.slidePoints.start(e)) return;
     const x = e.offsetX;
     const y = e.offsetY;
     if (S.paste && this.laneOfX(x) >= 0) {
+      this.slidePoints.clearPending();
       this.pasteHover = { x, y, shift: e.shiftKey };
       confirmPaste(this.pasteTick(), this.pasteTargetLane());
       return;
@@ -234,17 +245,20 @@ export class VerticalEditor {
     if (!S.paste && e.pointerType !== 'touch') {
       const th = this.tempoHitAt(x, y);
       if (th) {
+        this.slidePoints.clearPending();
         // 변속 지점 이름표를 끌면 그 구간의 시작을 박 단위로 옮긴다
         this.drag = { mode: 'tempo', index: th.index, orig: S.map.rows[th.index].tick, tick: S.map.rows[th.index].tick, changed: false };
         return;
       }
     }
     if (x < GUTTER || x > this.right) {
+      this.slidePoints.clearPending();
       this.hooks.seek(this.msOfY(y)); // 왼쪽 시간 눈금(또는 오른쪽 파형 띠): 재생 위치 이동
       return;
     }
     const lane = this.laneOfX(x);
     const hit = this.hitTest(x, y);
+    if (hit || S.tool !== 'select' || e.shiftKey) this.slidePoints.clearPending();
     const before = snapshot();
     if (S.tool === 'select') {
       if (!hit) {
@@ -283,6 +297,7 @@ export class VerticalEditor {
   }
 
   onMove(e) {
+    if (this.slidePoints.move(e)) return;
     if (!S.chart) return;
     this.pasteHover = this.laneOfX(e.offsetX) >= 0 ? { x: e.offsetX, y: e.offsetY, shift: e.shiftKey } : null;
     if (S.paste) {
@@ -335,6 +350,7 @@ export class VerticalEditor {
   }
 
   async onUp(e) {
+    if (this.slidePoints.finish(e)) return;
     const d = this.drag;
     this.drag = null;
     if (!d) return;
@@ -345,6 +361,9 @@ export class VerticalEditor {
     }
     if (d.mode === 'marquee') {
       this.stopAutoScroll();
+      if (e.type === 'pointercancel') return;
+      if (!d.moved && !d.shift && this.slidePoints.clickEmpty(e.offsetX, e.offsetY, e.pointerType)) return;
+      this.slidePoints.clearPending();
       this.finishMarquee(d);
       return;
     }
@@ -510,6 +529,7 @@ export class VerticalEditor {
 
   // 마우스 모양: 끝단은 크기 조절 모양
   updateCursor(e) {
+    if (this.slidePoints.updateHover(e)) return;
     let cursor = S.tool === 'select' ? 'default' : 'crosshair';
     if (this.tempoHitAt(e.offsetX, e.offsetY)) {
       this.canvas.style.cursor = 'ns-resize';

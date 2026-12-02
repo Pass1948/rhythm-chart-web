@@ -617,7 +617,15 @@ export function renderSelected() {
     bindClipButtons();
     return;
   }
-  if (document.activeElement?.id === 'selLen') return; // 길이 입력 중에는 다시 그리지 않는다
+  if (document.activeElement?.id === 'selLen') {
+    // 길이 입력을 보존하면서 타임라인에서 바뀐 경유점은 갱신한다.
+    const slide = box.querySelector('.slide-panel');
+    if (slide) {
+      slide.remove();
+      renderSlidePanel(box, n);
+    }
+    return;
+  }
   const lenBeats = isLong(n) ? n.length_tick / 960 : 0;
   const lenMs = isLong(n) ? S.map.tickToChartMs(noteEnd(n)) - S.map.tickToChartMs(n.tick) : 0;
   const limit = (S.config && S.config.validate && S.config.validate.max_burst_per_sec) || 12;

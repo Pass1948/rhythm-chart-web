@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { exportUnity, chartToJson, chartFromJson, newChart } from '../src/core/index.ts';
 import type { ChartNote } from '../src/core/schema.ts';
 import { retimeChart } from '../src/core/retime.ts';
-import { addSlidePoint, applySlidePreset, editSlidePoint, slideGeometry, hitSlide } from '../src/editor/js/slide_edit.ts';
+import { addSlidePoint, applySlidePreset, dragSlidePoint, editSlidePoint, hitSlidePoint, slideGeometry, hitSlide, slidePointGapWarning } from '../src/editor/js/slide_edit.ts';
 // @ts-expect-error 편집기 JS 모듈
 import { History, makeClip, removeNotes, setKeyMode, swapLane, tryMoveGroup, tryMoveGroupByMs, tryPaste, tryUpdate } from '../src/editor/js/edit_rules.js';
 // @ts-expect-error 편집기 JS 모듈
@@ -60,6 +60,57 @@ describe('슬라이드 경유점 입력', () => {
       expect(map.tickToAudioMs(long.tick + long.length_tick) - previous).toBeGreaterThan(120);
     }
     expect(applySlidePreset(hold, 'zigzag', step, map)).toEqual({ ok: false, reason: expect.stringContaining('400ms') });
+  });
+});
+
+describe('타임라인 경유점 편집', () => {
+  const note: ChartNote = { ...hold, slide_points: [
+    { offset_tick: 840, lane: 1, shape: 'rect' }, { offset_tick: 1800, lane: 2, shape: 'slant' },
+  ] };
+  const axes = {
+    tickAt: (pixel: number) => pixel * 24,
+    laneAt: (pixel: number) => pixel >= 0 && pixel < 80 ? Math.floor(pixel / 20) : -1,
+  };
+  const grab = { time: 42, lane: 30, centerTime: 40 };
+
+  it('잡은 위치를 보정한 뒤 절대 격자에 맞추고 이동한 점을 시간순으로 재정렬한다', () => {
+    const result = dragSlidePoint(note, 0, grab, { time: 100, lane: 70 }, axes, step);
+    expect(result).toEqual({ ok: true, points: [note.slide_points![1], { offset_tick: 2280, lane: 3, shape: 'rect' }], index: 1, changed: true });
+    expect(note.slide_points![0]!.offset_tick).toBe(840);
+  });
+
+  it('헤드나 꼬리 밖의 시간은 가장 가까운 내부 격자에 고정하며 자유 격자도 지원한다', () => {
+    expect(dragSlidePoint(note, 0, grab, { time: -50, lane: 30 }, axes, step)).toMatchObject({ points: [{ offset_tick: 120 }, note.slide_points![1]] });
+    expect(dragSlidePoint(note, 0, grab, { time: 500, lane: 30 }, axes, 0)).toMatchObject({ points: [note.slide_points![1], { offset_tick: 3839 }] });
+    const short = { ...note, length_tick: 100, slide_points: [{ ...note.slide_points![0]!, offset_tick: 20 }] };
+    expect(dragSlidePoint(short, 0, grab, { time: 70, lane: 30 }, axes, step)).toMatchObject({ ok: false, reason: expect.stringContaining('격자') });
+  });
+
+  it('레인만 바꾸면 기존 틱을 유지하고 같은 레인 연속이나 같은 시각은 거절한다', () => {
+    const offGrid = { ...note, slide_points: [{ ...note.slide_points![0]!, offset_tick: 841 }, note.slide_points![1]!] };
+    expect(dragSlidePoint(offGrid, 0, grab, { time: 42, lane: 70 }, axes, step)).toMatchObject({ points: [{ offset_tick: 841, lane: 3 }, note.slide_points![1]] });
+    for (const lane of [10, 50]) {
+      expect(dragSlidePoint(note, 0, grab, { time: 42, lane }, axes, step)).toMatchObject({ ok: false, reason: expect.stringContaining('이전 레인') });
+    }
+    expect(dragSlidePoint(note, 0, grab, { time: 82, lane: 70 }, axes, step)).toMatchObject({ ok: false, reason: expect.stringContaining('같은 위치') });
+    expect(dragSlidePoint(note, 0, grab, { time: 42, lane: 85 }, axes, step)).toMatchObject({ changed: false });
+  });
+
+  it('캔버스에서 지정한 시각과 레인에 추가하며 간격 권장은 편집을 막지 않는다', () => {
+    const result = addSlidePoint(note, step, { tick: 1201, lane: 3 });
+    expect(result).toMatchObject({ ok: true, points: [note.slide_points![0], { offset_tick: 1080, lane: 3 }, note.slide_points![1]] });
+    if (result.ok) expect(slidePointGapWarning(note, result.points, map)).toContain('400ms');
+    expect(addSlidePoint(note, step, { tick: 1201, lane: 1 })).toMatchObject({ ok: false });
+    expect(addSlidePoint(note, step, { tick: note.tick, lane: 3 })).toMatchObject({ ok: false });
+    const returnsToHead = { ...note, slide_points: [note.slide_points![0]!, { ...note.slide_points![1]!, lane: 0 as const }] };
+    expect(editSlidePoint(returnsToHead, 0, null, step)).toMatchObject({ ok: false, reason: expect.stringContaining('이전 레인') });
+  });
+
+  it('가장 가까운 경유점만 판정하고 모서리와 꼬리는 마커에 포함하지 않는다', () => {
+    const path = slideGeometry(note, (tick, lane) => ({ x: tick / 100, y: lane * 20 }));
+    expect(hitSlidePoint(path, 10, 23, 8)).toBe(0);
+    expect(hitSlidePoint(path, 10, 0, 8)).toBeNull();
+    expect(hitSlidePoint(path, 40, 40, 8)).toBeNull();
   });
 });
 

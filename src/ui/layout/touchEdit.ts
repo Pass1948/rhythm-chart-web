@@ -2,6 +2,7 @@
  * 터치 편집(모바일·태블릿): 세로 편집기(#vertical)에 손가락 조작을 더한다.
  *  - 탭: 선택한 도구로 놓기(단타) / 선택·선택 해제 / 붙여넣기 확정 / 지우개로 지우기
  *  - 한 손가락 드래그: 스크롤(선택·단타·지우개 도구) / 구간 만들기(롱노트·연타 도구)
+ *  - 선택한 슬라이드 경유점 위에서 끌기: 경유점 이동
  *  - 길게 누른 뒤 끌기: 범위 선택(빈 곳) 또는 노트 옮기기(노트 위)
  *  - 두 손가락 핀치: 확대·축소(두 손가락을 같이 끌면 스크롤)
  * 마우스·키보드 동작은 원본 그대로 두고, 손가락(pointerType 'touch') 입력만 가로채서 처리한다.
@@ -21,6 +22,10 @@ interface VerticalLike {
   canvas: HTMLCanvasElement;
   h: number;
   drag: unknown;
+  slidePoints: {
+    hit(x: number, y: number, pointerType: 'touch'): unknown;
+    cancelDrag(releaseCapture: boolean): boolean;
+  };
   onDown(e: unknown): void;
   onMove(e: unknown): void;
   onUp(e: unknown): void | Promise<void>;
@@ -181,8 +186,10 @@ export async function initTouchEdit(isTouchLayout: () => boolean): Promise<Touch
   refreshBar();
 
   // ------------------------------------------------------------ 손가락 조작
-  /** 원본 VerticalEditor 가 받는 모양의 가짜 이벤트(마우스 왼쪽 버튼 + 캔버스 안 좌표) */
-  const fake = (f: Finger, id: number): Record<string, unknown> => ({ button: 0, pointerId: id, offsetX: f.x, offsetY: f.y, shiftKey: false, pointerType: 'mouse' });
+  /** 원본 VerticalEditor 가 받는 모양의 포인터 이벤트 */
+  const fake = (f: Finger, id: number, pointerType = 'mouse'): Record<string, unknown> => (
+    { button: 0, pointerId: id, offsetX: f.x, offsetY: f.y, shiftKey: false, pointerType }
+  );
 
   const localPoint = (e: PointerEvent): { x: number; y: number } => {
     const r = canvas.getBoundingClientRect();
@@ -198,6 +205,7 @@ export async function initTouchEdit(isTouchLayout: () => boolean): Promise<Touch
   const abortVerticalDrag = (): void => {
     const v = vertical();
     if (!v) return;
+    v.slidePoints.cancelDrag(false); // 핀치에 필요한 캔버스 캡처는 유지한다.
     v.drag = null;
     v.stopAutoScroll?.();
   };
@@ -235,6 +243,11 @@ export async function initTouchEdit(isTouchLayout: () => boolean): Promise<Touch
     }
     phase = 'pending';
     clearLong();
+    if (!eraser && v.slidePoints.hit(p.x, p.y, 'touch')) {
+      v.onDown(fake(fingers.get(e.pointerId)!, e.pointerId, 'touch'));
+      phase = 'vdrag';
+      return;
+    }
     // 길게 누르기: 선택 도구에서만 의미가 있다(범위 선택 / 노트 옮기기)
     if (S.tool === 'select' && !eraser && !S.paste) {
       longTimer = window.setTimeout(() => {
@@ -302,7 +315,7 @@ export async function initTouchEdit(isTouchLayout: () => boolean): Promise<Touch
       ed.emit('view');
       return;
     }
-    if (phase === 'vdrag') v.onMove(fake(f, e.pointerId));
+    if (phase === 'vdrag') v.onMove(fake(f, e.pointerId, 'touch'));
   };
 
   const onUp = (e: PointerEvent): void => {
@@ -338,7 +351,7 @@ export async function initTouchEdit(isTouchLayout: () => boolean): Promise<Touch
       return;
     }
     if (was === 'vdrag') {
-      void v.onUp(fake(f, e.pointerId));
+      void v.onUp(fake({ ...f, ...localPoint(e) }, e.pointerId, 'touch'));
       return;
     }
     if (was === 'pending') {
@@ -353,7 +366,7 @@ export async function initTouchEdit(isTouchLayout: () => boolean): Promise<Touch
       }
       // 일반 탭: 원본 클릭과 같게 처리(단타 놓기·노트 선택·빈 곳 탭으로 선택 해제·왼쪽 눈금 탭으로 재생 위치 이동)
       v.onDown(fake(f, e.pointerId));
-      void v.onUp(fake(f, e.pointerId));
+      void v.onUp(fake(f, e.pointerId, 'touch'));
     }
   };
 

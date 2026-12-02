@@ -256,10 +256,18 @@ function bindHotkeys() {
     if (ctrl && e.code === 'KeyC') { e.preventDefault(); copySelected(); return; }
     if (ctrl && e.code === 'KeyX') { e.preventDefault(); cutSelected(); return; }
     if (ctrl && e.code === 'KeyV') { e.preventDefault(); startPaste(e.shiftKey); return; }
-    if (e.code === 'Escape') { if (!cancelPaste()) clearSelection(); return; }
+    if (e.code === 'Escape') {
+      if (!A.vertical.slidePoints.cancelDrag() && !A.timeline.slidePoints.cancelDrag() && !cancelPaste()) clearSelection();
+      return;
+    }
     if (!ctrl && (e.code === 'BracketLeft' || e.code === 'BracketRight')) { e.preventDefault(); setMainRate(stepRate(A.audio.rate, e.code === 'BracketRight' ? 1 : -1)); return; }
     if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) togglePlay(); return; }
-    if (e.code === 'Delete' || e.code === 'Backspace') { e.preventDefault(); deleteSelected(); }
+    if (e.code === 'Delete' || e.code === 'Backspace') {
+      e.preventDefault();
+      if (e.repeat || A.vertical.slidePoints.drag || A.timeline.slidePoints.drag) return;
+      if (e.code === 'Delete' && (A.vertical.slidePoints.deleteHovered() || A.timeline.slidePoints.deleteHovered())) return;
+      deleteSelected();
+    }
   });
 }
 
