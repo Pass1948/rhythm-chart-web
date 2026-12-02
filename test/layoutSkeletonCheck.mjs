@@ -7,6 +7,7 @@
 //   - 왼쪽·가운데 열은 각각 따로 세로 스크롤(한쪽을 내려도 다른 쪽·상단 바·곡 등록 줄·채보 편집이 안 움직임), 페이지 전체는 안 밀림, 가로 스크롤 없음
 //   - 카드 안 글자 잘림·삐져나옴 0건(왼쪽 열 폭이 충분한지 확인)
 //  탭 배치(폭 1024 미만, 390x844 · 1000x700): 하단 탭 5개, 탭마다 보이는 카드와 순서가 layoutLogic.ts 의 TAB_CARDS 와 같다
+//   - 선택한 노트 패널은 채보 편집 카드 안에 있고 [편집] 탭에서만 보인다
 // 사용: npm run build 뒤에   node test/layoutSkeletonCheck.mjs           (기본 PC 3종 + 탭 2종)
 //                           node test/layoutSkeletonCheck.mjs narrow    (좁은 PC 폭 1024~1279 만)
 // 결과: log\layoutSkeleton.json, 스크린샷 log\screens\07_layout_*.png
@@ -39,6 +40,8 @@ const BOXES = `(() => {
   const box = (e) => { if (!e) return null; const cs = getComputedStyle(e); const r = e.getBoundingClientRect(); return cs.display === 'none' || !r.width ? null : { x: r.x, y: r.y, w: r.width, h: r.height }; };
   const out = { vw: innerWidth, vh: innerHeight, cards: {}, panes: {} };
   for (const id of ids) out.cards[id] = box(document.getElementById(id));
+  const selectedPanel = document.getElementById('selectedPanel');
+  out.selectedPanel = { card: selectedPanel?.closest('.card')?.id, shown: !!box(selectedPanel) };
   out.topbar = box(document.querySelector('.topbar'));
   for (const [k, id] of [['left', 'paneLeft'], ['mid', 'paneMid'], ['right', 'paneRight']]) {
     const e = document.getElementById(id);
@@ -191,6 +194,7 @@ async function checkTabs(w, h, touch) {
     const b = await page.ev(BOXES);
     const shown = CARD_IDS.filter((id) => b.cards[id] && !(tab === 'edit' && id === 'cardAudio' && b.cards[id].h < 1)).sort((a, z) => b.cards[a].y - b.cards[z].y);
     if (JSON.stringify(shown) !== JSON.stringify(expected)) fail(bad, `[${tab}] 탭에 보이는 카드 ${shown.join('→') || '없음'} (기대 ${expected.join('→')})`);
+    if (b.selectedPanel.card !== 'cardEdit' || b.selectedPanel.shown !== (tab === 'edit')) fail(bad, `[${tab}] 탭의 선택한 노트 패널 배치가 다름`);
     if (b.hscroll) fail(bad, `[${tab}] 탭에서 가로 스크롤이 생김`);
     if (tab === 'edit') {
       // 06: 편집 탭에는 재생 줄(음원 카드와 같은 요소)이 탭 바 바로 위에 고정되고 편집 영역을 가리지 않는다

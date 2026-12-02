@@ -169,14 +169,17 @@ input[type=range]{accent-color:var(--action)}
 
 /* 오른쪽: 채보 편집 카드 */
 .right{overflow:hidden}
-.cardedit{flex:1;min-height:0;display:flex;flex-direction:column}
+.right>.cardedit{flex:1;min-height:0;display:flex;flex-direction:column;overflow-y:auto}
+.cardedit>.cardhead,.cardedit>.toolrow,.cardedit>.viewopts{flex:none}
 .toolrow{display:flex;flex-direction:column;gap:var(--s2);margin-bottom:var(--s2)}
 .toprow{display:flex;align-items:center;gap:var(--s2)}
 .navbtns{display:flex;gap:4px}
 .edhead,.tools{display:flex;align-items:center;gap:4px}.tools{min-width:0}
 .edhead .sp{display:none}
-.vwrap{flex:1;min-height:360px;display:flex}
-#vertical{display:block;width:100%;height:100%;min-height:360px;border-radius:var(--r-sm);background:var(--bg-canvas);touch-action:none}
+.vwrap{flex:1 0 0;min-height:min(360px,36dvh);display:flex}
+#vertical{display:block;width:100%;height:100%;border-radius:var(--r-sm);background:var(--bg-canvas);touch-action:none}
+/* 경유점이 늘어도 패널 높이는 그대로 두고, 화면이 낮을 때에는 카드도 스크롤한다. */
+.cardedit>.selected{flex:0 1 clamp(80px,28%,240px);min-height:80px;overflow-y:auto;scrollbar-gutter:stable}
 .helpwrap{position:relative;flex:none}
 .popover{position:absolute;right:0;top:calc(100% + 6px);width:340px;max-width:70vw;padding:var(--s3) var(--s4);background:var(--bg-panel);border:1px solid var(--line);border-radius:12px;z-index:30}
 .popover .help{margin:0}

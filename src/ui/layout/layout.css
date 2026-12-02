@@ -1,6 +1,6 @@
 /* 반응형 배치 (04단계, 07에서 새 배치로 바꿈: 00 공통규칙 6절).
    기준(계약 7번, 04b 단일 기준): 화면 폭이 1024px 이상이면 PC 배치(맨 위 곡 등록 줄 + 3열, editor/style.css), 그보다 좁으면 하단 탭 바로 한 번에 한 화면.
-   탭 구성: [곡] 곡 등록 줄·곡 정보·최근 곡 / [분석] 분석 → 음원 → 변속 구간 → 노트 생성 / [편집] 채보 편집 / [검사] 검사 / [플레이] 게임 화면.
+   탭 구성: [곡] 곡 등록 줄·곡 정보·최근 곡 / [분석] 분석 → 음원 → 변속 구간 → 노트 생성 / [편집] 채보 편집(선택한 노트 포함) / [검사] 채보 건강검진 / [플레이] 게임 화면.
    같은 기준 글자를 ui/layout/layoutLogic.ts 의 TAB_QUERY 가 쓴다.
    색·간격은 tokens.css 의 토큰만 쓴다. 가로 스크롤이 생기지 않게 폭은 minmax/100%/vw 로 정한다. */
 
@@ -76,8 +76,7 @@ html{-webkit-text-size-adjust:100%}
   .transport .rates{flex:1 1 100%;display:flex}
   .transport .rates .seg{flex:1}
   .transport .rates .seg button{flex:1}
-  .vwrap{min-height:0}
-  #vertical{min-height:0}
+  .vwrap{min-height:min(240px,28dvh)}
   .cardedit .cardhead{margin-bottom:4px}
   .cardedit .ctitle{font-size:16px}
   /* 큰 도구 막대 */
@@ -149,7 +148,7 @@ html{-webkit-text-size-adjust:100%}
   .field{overflow-wrap:anywhere}
   .help{overflow-wrap:anywhere}
   .selbar:not([hidden]){display:flex}
-  .selbar{gap:6px;overflow-x:auto;padding-top:8px;touch-action:pan-x;-webkit-overflow-scrolling:touch}
+  .selbar{flex:none;gap:6px;overflow-x:auto;padding-top:8px;touch-action:pan-x;-webkit-overflow-scrolling:touch}
   .selbar button{flex:1 0 auto;height:44px;padding:0 8px;font-size:13px}
   .selbar button.danger{color:var(--bad)}
   .selbar .selinfo{flex:none;align-self:center;font-size:var(--fs-small);color:var(--text-muted);padding:0 4px;white-space:nowrap}

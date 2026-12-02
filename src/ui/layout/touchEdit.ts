@@ -129,7 +129,7 @@ export async function initTouchEdit(isTouchLayout: () => boolean): Promise<Touch
   });
   for (const b of document.querySelectorAll<HTMLElement>('#tools .tool')) b.addEventListener('click', () => setEraser(false));
 
-  // 04b: 선택 막대 버튼 id 는 tb 로 시작한다(검사 카드의 선택 패널이 selCopy·selDelete 등 같은 id 를 이미 쓰고, 원본 배치 복원으로 그 카드가 DOM 에서 먼저 나오기 때문)
+  // 선택 막대 버튼은 같은 카드의 선택한 노트 패널(selCopy·selDelete 등)과 id가 겹치지 않도록 tb로 시작한다.
   const selBar = document.getElementById('selBar');
   const buttons: { label: string; title: string; run: () => void; danger?: boolean; id: string }[] = [
     { id: 'tbCopy', label: '복사', title: '선택한 노트를 복사 (Ctrl+C)', run: () => actions.copySelected() },

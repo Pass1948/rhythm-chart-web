@@ -16,8 +16,8 @@ export const BREAKPOINTS = { sm: 640, pc: 1024, landscapeMaxWidth: 1023, shortHe
 export const TAB_CARDS = {
   song: ['dropBar', 'cardSong'],
   analyze: ['cardAnalyze', 'cardAudio', 'cardTempo', 'cardGen'],
-  edit: ['cardEdit'],
-  inspect: ['rightCol'],
+  edit: ['cardEdit'], // 세로 편집기와 그 아래의 선택한 노트 패널(#selectedPanel)
+  inspect: ['rightCol'], // 채보 건강검진과 오류·경고 목록
 } as const;
 
 /** 탭 배치로 바뀌는 조건(CSS 미디어 쿼리와 같은 질의문) */

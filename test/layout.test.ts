@@ -1,6 +1,19 @@
-// 04단계 반응형 계산 단위 테스트(화면 요소 없이 순수 함수만)
+// 반응형 배치 계산과 마크업의 탭 소속을 확인한다.
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { actionOnMove, clampSpan, computePlayLayout, dragScroll, layoutModeOf, pinchView, startPinch, isPhoneLandscape } from '../src/ui/layout/layoutLogic';
+import { actionOnMove, clampSpan, computePlayLayout, dragScroll, layoutModeOf, pinchView, startPinch, isPhoneLandscape, TAB_CARDS } from '../src/ui/layout/layoutLogic';
+
+describe('편집기 탭의 카드 구성', () => {
+  it('선택한 노트 패널은 편집 탭의 세로 캔버스 아래에 있고 오류·경고 목록은 검사 탭에 있다', () => {
+    const html = readFileSync('src/editor/index.html', 'utf8');
+    const editCard = html.match(new RegExp(`<section [^>]*data-tab="edit"[^>]*id="${TAB_CARDS.edit[0]}"[^>]*>([\\s\\S]*?)</section>`))?.[1];
+    const inspectCard = html.match(new RegExp(`<section [^>]*data-tab="inspect"[^>]*id="${TAB_CARDS.inspect[0]}"[^>]*>([\\s\\S]*?)</section>`))?.[1];
+    expect(editCard).toMatch(/id="vertical"[\s\S]*id="selectedPanel"[\s\S]*id="selectedBody"/);
+    expect(inspectCard).toContain('id="issueList"');
+    expect(inspectCard).not.toContain('id="selectedPanel"');
+    expect(html.match(/id="selectedPanel"/g)).toHaveLength(1);
+  });
+});
 
 describe('화면 크기 기준', () => {
   it('모바일·태블릿·PC·가로 모바일을 나눈다', () => {
