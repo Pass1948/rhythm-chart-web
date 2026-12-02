@@ -5,6 +5,7 @@ import type { ChartNote } from './core/chart/types';
 import { EFFECT_CONFIG } from './effectConfig';
 import { EffectsRenderer } from './effectsRenderer';
 import type { EffectLevel } from './effectConfig';
+import { judgeHeightRatio } from './judgeGeometry';
 import { NOTE_STATE, fillBarRange, fillNoteSpan, isTapVisible, type BarRange, type NoteSpan, type VisibleNotes } from './noteLayout';
 import { PLAY_CONFIG, PLAY_VIEW } from './playConfig';
 import { CAPSULE_ROWS, CAP_SEGMENTS, createCapsuleRows, fillCapsuleRows, fillQuadRows, type CapsuleInput } from './capsuleGeometry';
@@ -16,7 +17,7 @@ const { colors, note: noteStyle, judgeCircle: circleStyle } = PLAY_CONFIG;
 const CIRCLE_SEGMENTS = 40;
 
 /** 그리기 순서 (큰 값이 위에 그려진다) */
-// 판정원(글로우·채움·바깥 외곽선·안쪽 작은 원)은 레일 위, 노트(10~14)는 모두 판정원 위에 그린다 (가로 판정선은 없다)
+// 판정 표시(글로우·채움·바깥과 안쪽 윤곽)는 레일과 노트 사이에 그린다.
 const ORDER = { rail: 0, judgeGlow: 2, judgeFill: 3, judgeRing: 4, judgeInner: 5, railLine: 5, barOutline: 10, bar: 11, tapOutline: 12, tapBody: 13, tapCenter: 14 } as const;
 
 /**
@@ -285,12 +286,18 @@ export class PlayRenderer {
     }
   }
 
-  /** 판정원 두 개를 만든다: 번지는 빛(눌렸을 때만) + 반투명 채움 + 얇은 외곽선. 판정선(order 5)이 위로 지나간다. */
+  /** 레인마다 판정 표시를 만든다. 채움, 윤곽, 눌림 글로우에 같은 모양을 쓴다. */
   private buildJudgeCircles(): void {
     const radius = circleStyle.radius;
-    const ringGeometry = new THREE.RingGeometry(radius - circleStyle.outlineWidth, radius, CIRCLE_SEGMENTS * 2);
-    const discGeometry = new THREE.CircleGeometry(1, CIRCLE_SEGMENTS * 2);
-    this.disposables.push(ringGeometry, discGeometry);
+    const shape = PLAY_CONFIG.judgeShape;
+    // Three.js의 원/링은 오른쪽 꼭짓점부터 시작하므로 4분할하면 상하좌우 꼭짓점의 마름모가 된다.
+    const segments = shape === 'diamond' ? 4 : CIRCLE_SEGMENTS * 2;
+    const heightRatio = judgeHeightRatio(shape);
+    const innerRadius = radius * circleStyle.innerRadiusRatio;
+    const ringGeometry = new THREE.RingGeometry(radius - circleStyle.outlineWidth, radius, segments);
+    const innerRingGeometry = new THREE.RingGeometry(innerRadius - circleStyle.innerOutlineWidth, innerRadius, segments);
+    const discGeometry = new THREE.CircleGeometry(1, segments);
+    this.disposables.push(ringGeometry, innerRingGeometry, discGeometry);
     const lanes: Array<{ lane: number; color: number }> =
       this.laneCount === 4
         ? [
@@ -314,17 +321,13 @@ export class PlayRenderer {
       const glowRadius = radius + circleStyle.glowExtra;
       const place = (mesh: THREE.Mesh, order: number, scale: number): void => {
         mesh.position.set(x, y, 0);
-        mesh.scale.set(scale, scale, 1);
+        mesh.scale.set(scale, scale * heightRatio, 1);
         mesh.renderOrder = order;
         this.scene.add(mesh);
       };
       place(new THREE.Mesh(discGeometry, glow), ORDER.judgeGlow, glowRadius);
       place(new THREE.Mesh(discGeometry, fill), ORDER.judgeFill, radius);
       place(new THREE.Mesh(ringGeometry, ring), ORDER.judgeRing, 1);
-      // 안쪽 작은 원: 노트가 겹쳐야 하는 정확한 지점. 외곽선이 중심이고 채움은 거의 없다
-      const innerRadius = radius * circleStyle.innerRadiusRatio;
-      const innerRingGeometry = new THREE.RingGeometry(innerRadius - circleStyle.innerOutlineWidth, innerRadius, CIRCLE_SEGMENTS * 2);
-      this.disposables.push(innerRingGeometry);
       const innerRing = new THREE.MeshBasicMaterial({ color: colors.cream, side: THREE.DoubleSide, depthTest: false, depthWrite: false, transparent: true, opacity: circleStyle.innerOutlineOpacity });
       const innerFill = new THREE.MeshBasicMaterial({ color: colors.cream, depthTest: false, depthWrite: false, transparent: true, opacity: circleStyle.innerFillOpacity });
       this.disposables.push(innerRing, innerFill);

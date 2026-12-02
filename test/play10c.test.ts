@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { V10C, V10C_VIEW } from '../src/play10c/config10c.ts';
 import {
-  coverWidths, drainStep, edgeL, edgeR, gaugeLines, hpRatio, judgeCenter, judgeRadius, judgeYLane, laneX, noteY, notePose, stageFit, titleScrollOffset, widthAt, zoneBounds10c,
+  coverWidths, drainStep, edgeL, edgeR, gaugeLines, hpRatio, judgeCenter, judgeRadius, laneX, noteY, notePose, stageFit, titleScrollOffset, widthAt, zoneBounds10c,
 } from '../src/play10c/geometry10c.ts';
 import { laneFromPointer, zoneIndex } from '../src/play/inputMapper.ts';
 import { DEFAULT_APP_SETTINGS, sanitizeAppSettings } from '../src/storage/settingsStore.ts';
@@ -22,18 +22,17 @@ describe('레일 기하 (참고 HTML 식)', () => {
   });
   it('2레인: 가운데 x 두 개, 판정원 높이는 모두 judgeY', () => {
     expect(laneX(0, 1000, 2)).toBeCloseTo(V10C.rail.cx - widthAt(1000) / 4, 6);
-    expect(judgeYLane(0, 2)).toBe(V10C.rail.judgeY);
-    expect(judgeYLane(1, 2)).toBe(V10C.rail.judgeY);
+    expect(judgeCenter(0, 2).y).toBe(V10C.rail.judgeY);
+    expect(judgeCenter(1, 2).y).toBe(V10C.rail.judgeY);
   });
-  it('4레인 판정원 높이: 바깥 두 레인만 judgeY − arc (arc = −60 → 60 아래), 반지름 58 / 2레인 70', () => {
-    expect(judgeYLane(0, 4)).toBe(V10C.rail.judgeY - V10C.rail.arc);
-    expect(judgeYLane(3, 4)).toBe(1060);
-    expect(judgeYLane(1, 4)).toBe(1000);
+  it('4레인 판정 중심은 같은 높이에서 레일의 각 레인 가운데에 있다', () => {
+    const centers = [0, 1, 2, 3].map((lane) => judgeCenter(lane, 4));
+    expect(centers.map(({ y }) => y)).toEqual([1000, 1000, 1000, 1000]);
+    expect(centers.map(({ x }) => x)).toEqual([0, 1, 2, 3].map((lane) => laneX(lane, 1000, 4)));
+  });
+  it('판정 표시의 가로 반폭은 4레인 58 / 2레인 70', () => {
     expect(judgeRadius(4)).toBe(58);
     expect(judgeRadius(2)).toBe(70);
-    const c = judgeCenter(0, 4);
-    expect(c.y).toBe(1060);
-    expect(c.x).toBeCloseTo(laneX(0, 1060, 4), 6);
   });
 });
 
@@ -55,7 +54,7 @@ describe('노트 위치', () => {
     expect(start.scale).toBeCloseTo(0.12, 6);
     const pe = V10C.note.emitLenPercent / 100;
     const edge = notePose(1, pe, 4, 0.88);
-    const rail = noteY(1, pe, 4);
+    const rail = noteY(pe);
     expect(edge.y).toBeCloseTo(rail, 6);
     expect(edge.x).toBeCloseTo(laneX(1, rail, 4), 6);
     expect(notePose(1, 0.3, 4, 0.88).y).toBeLessThan(notePose(1, 0.6, 4, 0.88).y); // 시간이 흐르면 아래로
@@ -63,7 +62,7 @@ describe('노트 위치', () => {
   it('판정선을 지난 노트(p > 1)는 아래로 떨어지며 사라지고, 1.7 근처에서 거의 투명', () => {
     const a = notePose(0, 1.35, 4, 0.88);
     const b = notePose(0, 1.7, 4, 0.88);
-    expect(a.y).toBeGreaterThan(judgeYLane(0, 4));
+    expect(a.y).toBeGreaterThan(judgeCenter(0, 4).y);
     expect(b.alpha).toBeLessThan(0.02);
     expect(b.y).toBeGreaterThan(a.y);
   });

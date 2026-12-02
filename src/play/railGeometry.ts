@@ -71,7 +71,7 @@ export function noteProgress(noteTimeMs: number, songMs: number, visualOffsetMs:
   return 1 - distance;
 }
 
-/** 판정원(S/F) 중심과 반지름 (판정선 위, 레인 가운데) */
+/** 판정 표시의 중심. 모든 레인은 판정 시각(p = 1)의 같은 높이에 있다. */
 export function judgeCircleCenter(shape: RailShape, lane: number, laneCount: number = 2): { x: number; y: number } {
   return { x: laneCenterX(shape, lane, 1, laneCount), y: shape.config.judgeY };
 }

@@ -4,13 +4,15 @@
 import type { Grade } from '../play/core/config/gameConfig';
 import type { ChartNote } from '../play/core/chart/types';
 import type { GameBurstAnchors, GameEffects, GameRenderer, GameStatus } from '../play/gameRenderer';
+import { traceJudgeTarget } from '../play/judgeCanvas';
+import { judgeHeightRatio } from '../play/judgeGeometry';
 import { NOTE_STATE, fillNoteSpan, type NoteSpan, type VisibleNotes } from '../play/noteLayout';
 import { projectSlideSample, slidePath } from '../play/slidePath';
 import barShape from './barShape.json' with { type: 'json' };
 import { V10C, V10C_VIEW } from './config10c';
 import { loadImages10c, type Images10c } from './images10c';
 import {
-  drainStep, edgeL, edgeR, gaugeLines, hpRatio, judgeCenter, judgeRadius, judgeYLane, laneX, monsterRect, notePose, titleScrollOffset, widthAt,
+  drainStep, edgeL, edgeR, gaugeLines, hpRatio, judgeCenter, judgeRadius, monsterRect, notePose, noteY, titleScrollOffset, widthAt,
   type NotePose,
 } from './geometry10c';
 
@@ -115,7 +117,7 @@ export class Renderer10C implements GameRenderer {
       holdEnd: (lane) => {
         this.holdOn[lane] = false;
       },
-      burstPress: () => this.rings.push({ x: W / 2, y: V10C.rail.judgeY - 40, t: 0, grade: 'small', r: judgeRadius(this.lanes) * 1.1 }),
+      burstPress: () => this.rings.push({ x: V10C.rail.cx, y: V10C.rail.judgeY, t: 0, grade: 'small', r: judgeRadius(this.lanes) * 1.1 }),
       burstSuccess: () => this.burstSuccess(),
       clear: () => this.clearEffects(),
     };
@@ -161,7 +163,7 @@ export class Renderer10C implements GameRenderer {
     const feel = V10C.feel;
     // 레인당 글자 1개만: 같은 레인의 이전 글자를 지운다
     if (V10C.bottom.judgeText.onePerLane) this.floats = this.floats.filter((f) => f.lane !== lane);
-    this.floats.push({ text: GRADE_TEXT[grade], lane, x: laneX(lane, V10C.rail.judgeY, n), y: c.y - 92, t: 0, grade });
+    this.floats.push({ text: GRADE_TEXT[grade], lane, x: c.x, y: c.y - 92, t: 0, grade });
     this.rings.push({ x: c.x, y: c.y, t: 0, grade, r: radius });
     if (grade === 'miss') return;
     const big = grade === 'perfect';
@@ -203,18 +205,18 @@ export class Renderer10C implements GameRenderer {
   private burstSuccess(): void {
     const n = this.lanes;
     for (let lane = 0; lane < n; lane += 1) this.pillars.push({ lane, t: 0 });
-    const y = V10C.rail.judgeY;
-    this.rings.push({ x: W / 2, y, t: 0, grade: 'perfect', r: judgeRadius(n) * 1.6 });
-    this.hitFxs.push({ x: W / 2, y, t: 0, big: true, size: judgeRadius(n) * 3.4, rot: 0.2 });
+    const { cx: x, judgeY: y } = V10C.rail;
+    this.rings.push({ x, y, t: 0, grade: 'perfect', r: judgeRadius(n) * 1.6 });
+    this.hitFxs.push({ x, y, t: 0, big: true, size: judgeRadius(n) * 3.4, rot: 0.2 });
     this.floats = this.floats.filter((f) => f.lane !== -1);
-    this.floats.push({ text: GRADE_TEXT.great, lane: -1, x: W / 2, y: y - 92, t: 0, grade: 'great' });
-    this.shoot(W / 2 - 40, y, -1, true);
-    this.shoot(W / 2 + 40, y, 1, true);
+    this.floats.push({ text: GRADE_TEXT.great, lane: -1, x, y: y - 92, t: 0, grade: 'great' });
+    this.shoot(x - 40, y, -1, true);
+    this.shoot(x + 40, y, 1, true);
     if (V10C.feel.hitStopOn) this.hitStop = Math.max(this.hitStop, V10C.feel.hitStopMs / 1000);
     this.swing.any = true;
     this.swing.t = 0;
     this.swing.dir = 1;
-    this.swing.tx = W / 2;
+    this.swing.tx = x;
     this.swing.ty = y;
     this.lastHit.t = 0;
   }
@@ -403,7 +405,7 @@ export class Renderer10C implements GameRenderer {
         continue;
       }
       const k = o.t / life;
-      const yb = judgeYLane(o.lane, n) + judgeRadius(n) * 0.6;
+      const yb = V10C.rail.judgeY + judgeRadius(n) * judgeHeightRatio(V10C.judgeShape) * 0.6;
       const yt = yb - feel.pillarHeight * (0.75 + 0.25 * Math.min(1, k * 3));
       const left = (y: number): number => edgeL(y) + (o.lane / n) * widthAt(y);
       const right = (y: number): number => edgeL(y) + ((o.lane + 1) / n) * widthAt(y);
@@ -460,33 +462,30 @@ export class Renderer10C implements GameRenderer {
     const n = this.lanes;
     const r = judgeRadius(n);
     const jc = V10C.judgeCircle;
+    const shape = V10C.judgeShape;
+    const halfHeight = r * judgeHeightRatio(shape);
     for (let i = 0; i < n; i += 1) {
       const { x, y } = judgeCenter(i, n);
       const col = i < n / 2 ? MINT : PINK;
       ctx.save();
       ctx.fillStyle = 'rgba(20,16,22,.9)';
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, 7);
+      traceJudgeTarget(ctx, shape, x, y, r);
       ctx.fill();
       ctx.lineWidth = jc.lineWidth;
       ctx.strokeStyle = col;
       ctx.shadowColor = col;
       ctx.shadowBlur = 10;
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, 7);
       ctx.stroke();
       ctx.shadowBlur = 0;
       ctx.strokeStyle = '#f3e6dc';
-      ctx.beginPath();
-      ctx.arc(x, y, r * jc.innerRatio, 0, 7);
+      traceJudgeTarget(ctx, shape, x, y, r * jc.innerRatio);
       ctx.stroke();
       ctx.restore();
       if (this.laneDown[i] || this.holdOn[i]) {
         ctx.save();
         ctx.globalAlpha = this.holdOn[i] ? 0.5 + 0.2 * Math.sin(this.lastNowMs / 45) : 0.5;
         ctx.fillStyle = col;
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, 7);
+        traceJudgeTarget(ctx, shape, x, y, r);
         ctx.fill();
         ctx.restore();
       }
@@ -497,7 +496,7 @@ export class Renderer10C implements GameRenderer {
         ctx.fillStyle = 'rgba(255,246,238,.75)';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(label, x, y + r + jc.labelOffset);
+        ctx.fillText(label, x, y + halfHeight + jc.labelOffset);
         ctx.restore();
       }
     }
@@ -684,15 +683,13 @@ export class Renderer10C implements GameRenderer {
    */
   private drawBurstBar(idx: number, note: ChartNote, state: number): void {
     const ctx = this.ctx;
-    const n = this.lanes;
-    const ref = n === 4 ? 1 : 0; // 높이 식에 쓸 레인(바깥 레인의 판정원 높이 차이는 쓰지 않는다)
     let head = this.span.head;
     const tail = this.span.tail;
     if (state === NOTE_STATE.waiting || state === NOTE_STATE.holding) head = Math.min(head, 1);
     const top = Math.max(tail, 0);
     if (!(head > 0) || top >= head) return;
-    const y0 = noteYForBurst(ref, top, n);
-    const y1 = noteYForBurst(ref, head, n);
+    const y0 = noteY(top);
+    const y1 = noteY(head);
     const inset = 8;
     ctx.save();
     ctx.beginPath();
@@ -1064,16 +1061,6 @@ export class Renderer10C implements GameRenderer {
       ctx.restore();
     }
   }
-}
-
-/** 연타 막대용 높이: 레인 한 개 기준의 노트 높이식 */
-function noteYForBurst(lane: number, p: number, laneCount: number): number {
-  const out = { x: 0, y: 0, scale: 1, alpha: 1 };
-  notePose(lane, p, laneCount, 0.88, out);
-  // 몬스터에서 발사되는 앞 구간의 곡선 대신, 막대는 레일 위 높이만 쓴다
-  const R = V10C.rail;
-  const base = R.farY + (R.judgeY - R.farY) * Math.pow(Math.max(0, Math.min(p, 1.7)), V10C.note.yPower);
-  return p <= 1 ? base : out.y;
 }
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {

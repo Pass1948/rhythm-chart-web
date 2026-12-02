@@ -2,6 +2,7 @@
 // 판정·점수 같은 게임 규칙 수치는 gameConfig.ts 에 있다. 이 파일은 "보이는 것"과 "흐름"에 관한 값만 둔다.
 
 import { STAGE_VIEW } from './core/config/viewConfig';
+import type { JudgeShape } from './judgeGeometry';
 
 /** 화면 기준 크기 (메뉴와 같은 세로 720x1280. 값은 viewConfig 한 곳에서 읽는다) */
 export const PLAY_VIEW = STAGE_VIEW;
@@ -60,7 +61,9 @@ export const PLAY_CONFIG = {
     stripeTileMs: 140,
   },
 
-  /** 판정원 (레인 가운데). 노트가 비쳐 보이도록 채움은 반투명 [임시]. 가로 판정선은 없고, 안쪽 작은 원이 노트가 겹쳐야 하는 정확한 지점이다 */
+  /** 기존 화면과 편집기 테스트 팝업의 판정 표시 모양 */
+  judgeShape: 'diamond' as JudgeShape,
+  /** 판정 표시 (레인 가운데). 노트가 비쳐 보이도록 채움은 반투명이다. */
   judgeCircle: {
     radius: 68,
     /** 평상시 채움 불투명도 (0~1) */
@@ -72,12 +75,14 @@ export const PLAY_CONFIG = {
     /** 눌린 동안 바깥으로 번지는 빛의 추가 반지름 (px)과 불투명도 */
     glowExtra: 14,
     glowOpacity: 0.28,
-    /** 안쪽 작은 원(링): 반지름은 큰 원의 비율, 외곽선 굵기(px), 외곽선·채움 불투명도 [임시] */
+    /** 안쪽 윤곽의 크기 비율, 외곽선 굵기(px), 외곽선·채움 불투명도 */
     innerRadiusRatio: 0.45,
     innerOutlineWidth: 3,
     innerOutlineOpacity: 0.95,
     innerFillOpacity: 0.06,
   },
+  /** 편집기 테스트의 가변 폭 Canvas에서 쓰는 판정 표시의 가로 반폭 */
+  editorTest: { judgeRadiusMax: 26, judgeRadiusLaneRatio: 0.22 },
 
   /** 키 안내 (각 판정원 바로 옆 바깥쪽: 왼쪽 판정원은 그 왼쪽, 오른쪽 판정원은 그 오른쪽). 키보드를 쓸 때만 보인다 */
   keyGuide: {

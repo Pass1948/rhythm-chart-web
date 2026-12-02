@@ -1,10 +1,12 @@
 // 새 플레이 화면 "10-C"의 수치 설정 (한 곳). 참고 HTML(reference\playscreen_10C.html)의 cfg 기본값에 11단계 지시서의 전달값을 덮어쓴 것이다.
 // 옵션 슬라이더 화면은 만들지 않는다. 값을 바꾸려면 이 파일만 고친다.
 
+import type { JudgeShape } from '../play/judgeGeometry';
+
 export const V10C_VIEW = { width: 720, height: 1280 } as const;
 
 export const V10C = {
-  // ---- 레일 기하 (참고 HTML widthAt/judgeYLane 와 같은 식) ----
+  // ---- 레일 기하 ----
   rail: {
     /** 레일 가운데 x */
     cx: 360,
@@ -13,15 +15,15 @@ export const V10C = {
     baseY: 330,
     baseWidth: 217,
     slope: 0.445,
+    /** 2·4레인 공통 판정 중심 높이 */
     judgeY: 1000,
     bottomY: 1280,
-    /** 판정원 호 높이 차이: 4레인에서 바깥 두 레인의 판정원이 arc 만큼 아래(음수면 위로 올라가는 식과 같게 judgeY − arc) */
-    arc: -60,
     /** 기준선 시작 투명도(1 − 90%), 경계 부드럽게 */
     fadeA: 0.1,
     soft: 300,
     dividers: true,
   },
+  judgeShape: 'diamond' as JudgeShape,
   judgeCircle: { radius4: 58, radius2: 70, lineWidth: 5, innerRatio: 0.48, labelOffset: 24 },
   // ---- 노트 ----
   note: {

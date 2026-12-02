@@ -7,6 +7,7 @@ import { buildUnityData, UNITY_FORMAT_4KEY_SLIDE } from '../../core/chartIo.ts';
 import { holdTickIntervalMs, JudgeEngine } from '../../play/core/rules/judge/judgeEngine';
 import { SLIDE_JUDGE } from '../../play/core/rules/judge/slideJudge';
 import { LaneHoldCounter, PointerLaneTracker } from '../../play/inputMapper';
+import { traceJudgeTarget } from '../../play/judgeCanvas';
 import { PLAY_CONFIG } from '../../play/playConfig';
 import { slidePath } from '../../play/slidePath';
 import { AudioEngine } from './audio.js';
@@ -538,6 +539,30 @@ function frame() {
     ctx.fillStyle = held[l] ? theme.laneHeld : l % 2 ? COLORS.laneB : COLORS.laneA;
     ctx.fillRect(l * laneW, 0, laneW - 1, h);
   }
+  ctx.strokeStyle = theme.playhead;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(0, lineY);
+  ctx.lineTo(w, lineY);
+  ctx.stroke();
+  const { judgeShape, judgeCircle, editorTest } = PLAY_CONFIG;
+  const radius = Math.min(editorTest.judgeRadiusMax, laneW * editorTest.judgeRadiusLaneRatio);
+  for (let lane = 0; lane < km; lane++) {
+    const x = laneW * (lane + 0.5);
+    traceJudgeTarget(ctx, judgeShape, x, lineY, radius);
+    ctx.save();
+    if (held[lane]) {
+      ctx.fillStyle = theme.playhead;
+      ctx.globalAlpha = judgeCircle.pressedOpacity;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.shadowColor = theme.playhead;
+      ctx.shadowBlur = 10;
+    }
+    ctx.lineWidth = judgeCircle.outlineWidth;
+    ctx.stroke();
+    ctx.restore();
+  }
   for (const it of items) {
     if (it.state === 'done' && it.grade !== 'miss' && !isLong(it.note)) continue;
     if (it.endMs < pos - 300 || it.startMs > pos + leadMs()) continue;
@@ -553,12 +578,6 @@ function frame() {
     else drawBurst(ctx, cx, y0, y1, w - 16, Math.max(0, n.count - it.presses.length), false); // 숫자 = 남은 횟수
     ctx.globalAlpha = 1;
   }
-  ctx.strokeStyle = theme.playhead;
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(0, lineY);
-  ctx.lineTo(w, lineY);
-  ctx.stroke();
   ctx.fillStyle = theme.text;
   ctx.font = theme.font(12);
   ctx.textAlign = 'center';

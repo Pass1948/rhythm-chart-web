@@ -1,4 +1,4 @@
-// 새 플레이 화면 10-C의 계산(순수 함수, 그리기 없음). 참고 HTML(reference\playscreen_10C.html)의 widthAt / laneX / judgeYLane / noteY / notePos 를 그대로 옮겼다.
+// 새 플레이 화면 10-C의 레일과 노트 위치 계산 (순수 함수, 그리기 없음).
 import { V10C, V10C_VIEW } from './config10c';
 
 const R = V10C.rail;
@@ -19,30 +19,24 @@ export function laneX(lane: number, y: number, laneCount: number): number {
   return edgeL(y) + ((lane + 0.5) / laneCount) * widthAt(y);
 }
 
-/** 레인 i 의 판정원 가운데 높이: 4레인에서 바깥 두 레인은 judgeY − arc */
-export function judgeYLane(lane: number, laneCount: number): number {
-  if (laneCount === 4 && (lane === 0 || lane === 3)) return R.judgeY - R.arc;
-  return R.judgeY;
-}
-
-/** 판정원 반지름 */
+/** 판정 표시의 가로 반폭 */
 export function judgeRadius(laneCount: number): number {
   return laneCount === 4 ? V10C.judgeCircle.radius4 : V10C.judgeCircle.radius2;
 }
 
-/** 판정원 가운데 좌표 */
+/** 판정 표시의 가운데 좌표. 모든 레인은 같은 높이에서 레일을 등분한다. */
 export function judgeCenter(lane: number, laneCount: number): { x: number; y: number } {
-  const y = judgeYLane(lane, laneCount);
+  const y = R.judgeY;
   return { x: laneX(lane, y, laneCount), y };
 }
 
 /**
- * 진행도 p(0 = 나타남, 1 = 판정 시각)에서 레인 lane 노트의 높이.
- * 기준점(몬스터에서 발사 켜짐이면 farY, 아니면 spawnY)에서 판정선까지 p^지수 로 내려오고, 레인마다 판정원 높이 차이를 p 에 비례해 더한다.
+ * 진행도 p(0 = 나타남, 1 = 판정 시각)에서 공통 판정선을 통과하는 노트 높이.
+ * 판정선을 지난 뒤에는 화면 아래로 떨어진다.
  */
-export function noteY(lane: number, p: number, laneCount: number, spawnY: number = R.farY): number {
-  const base = spawnY + (R.judgeY - spawnY) * Math.pow(p, V10C.note.yPower);
-  return base + (judgeYLane(lane, laneCount) - R.judgeY) * p;
+export function noteY(p: number): number {
+  if (p <= 1) return R.farY + (R.judgeY - R.farY) * Math.pow(p, V10C.note.yPower);
+  return R.judgeY + ((p - 1) / 0.7) * (V10C_VIEW.height + 120 - R.judgeY);
 }
 
 /** 몬스터 그림 크기: 높이 bh, 폭 bw(그림 비율 aspect), 바닥 y */
@@ -71,9 +65,9 @@ export interface NotePose {
  * p > 1: 판정선을 지나 화면 아래로 사라짐 (놓친 노트)
  */
 export function notePose(lane: number, p: number, laneCount: number, aspect: number, out: NotePose = { x: 0, y: 0, scale: 1, alpha: 1 }): NotePose {
+  let y = noteY(p);
+  let x = laneX(lane, y, laneCount);
   if (p <= 1) {
-    let y = noteY(lane, p, laneCount);
-    let x = laneX(lane, y, laneCount);
     let scale = V10C.note.scaleMin + V10C.note.scaleGain * Math.pow(Math.max(0, p), V10C.note.scalePower);
     if (V10C.note.emitOn) {
       const pe = V10C.note.emitLenPercent / 100;
@@ -93,9 +87,7 @@ export function notePose(lane: number, p: number, laneCount: number, aspect: num
     return out;
   }
   const q = (p - 1) / 0.7;
-  const jl = judgeYLane(lane, laneCount);
-  const y = jl + q * (V10C_VIEW.height + 120 - jl);
-  out.x = laneX(lane, y, laneCount);
+  out.x = x;
   out.y = y;
   out.scale = 1 + q * 0.25;
   out.alpha = Math.max(0, 1 - q * 1.05);

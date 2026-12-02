@@ -5,7 +5,7 @@ import type { Grade } from './core/config/gameConfig';
 import { EFFECT_CONFIG, type EffectLevel } from './effectConfig';
 import { EffectPool, easeOutExpand, easeOutFade, hasHitFx, planHitFx, progressOf, radialStarSpawn, ringRadiusAt, type PooledEffect } from './effectLogic';
 import { PLAY_CONFIG, PLAY_VIEW } from './playConfig';
-import { laneCenterX, type RailShape } from './railGeometry';
+import { judgeCircleCenter, type RailShape } from './railGeometry';
 
 const STAR_COLORS = [0xfbf3e8, 0xfb4ea1, 0x76f0b8] as const;
 /** 연타 효과의 링은 납작한 타원(레일 전체용), 판정 링은 정원 */
@@ -173,7 +173,7 @@ export class EffectsRenderer {
 
   /** 레인 가운데의 판정선 x (lane 이 'both' 이면 레일 가운데) */
   private laneX(lane: number | 'both'): number {
-    return lane === 'both' ? this.shape.config.centerX : laneCenterX(this.shape, lane, 1, this.laneCount);
+    return lane === 'both' ? this.shape.config.centerX : judgeCircleCenter(this.shape, lane, this.laneCount).x;
   }
 
   private spawnBeam(x: number, width: number, height: number, durationMs: number, color: number, nowMs: number): void {
