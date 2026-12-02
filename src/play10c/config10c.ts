@@ -15,8 +15,8 @@ export const V10C = {
     baseY: 330,
     baseWidth: 217,
     slope: 0.445,
-    /** 2·4레인 공통 판정 중심 높이 (캡처의 보라색 표시 중심 654.5 / 게임 영역 885 × 1280) */
-    judgeY: 947,
+    /** 2·4레인 공통 판정 중심 높이 (캡처의 보라색 타원 중심에서 게임 상단을 뺀 751 / 911 × 1280) */
+    judgeY: 1055,
     bottomY: V10C_VIEW.height,
     /** 기준선 시작 투명도(1 − 90%), 경계 부드럽게 */
     fadeA: 0.1,
@@ -24,7 +24,7 @@ export const V10C = {
     dividers: true,
   },
   judgeShape: 'diamond' as JudgeShape,
-  judgeCircle: { radius4: 58, radius2: 70, lineWidth: 5, innerRatio: 0.48, labelOffset: 24, labelFontPx: 22 },
+  judgeCircle: { radius4: 58, radius2: 70, lineWidth: 5, innerRatio: 0.48, labelOffset: 24, labelFontPx: 22, innerLabelOutwardOffset4: 36 },
   // ---- 노트 ----
   note: {
     /** 노트 이동 시간 기본값(ms). 설정 fallTimeMs10c 의 기본값이 이것 */

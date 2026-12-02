@@ -1,8 +1,9 @@
 // 11단계 단위 테스트(순수 계산만): 10-C 레일 기하, 노트 위치, 체력 비율, 곡명 스크롤, 게이지 선, PC 양옆 덮개, 터치 구역, 설정
 import { describe, expect, it } from 'vitest';
+import { judgeHeightRatio } from '../src/play/judgeGeometry.ts';
 import { V10C, V10C_VIEW } from '../src/play10c/config10c.ts';
 import {
-  coverWidths, drainStep, edgeL, edgeR, gaugeLines, heroCrop, hpRatio, judgeCenter, judgeKeyLabelY, judgeRadius, laneX, noteY, notePose, stageFit, titleScrollOffset, widthAt, zoneBounds10c,
+  coverWidths, drainStep, edgeL, edgeR, gaugeLines, heroCrop, hpRatio, judgeCenter, judgeKeyLabelX, judgeKeyLabelY, judgeRadius, laneX, noteY, notePose, stageFit, titleScrollOffset, widthAt, zoneBounds10c,
 } from '../src/play10c/geometry10c.ts';
 import { laneFromPointer, zoneIndex } from '../src/play/inputMapper.ts';
 import { DEFAULT_APP_SETTINGS, sanitizeAppSettings } from '../src/storage/settingsStore.ts';
@@ -22,12 +23,12 @@ describe('레일 기하 (참고 HTML 식)', () => {
   });
   it('2레인: 가운데 x 두 개, 판정원 높이는 모두 judgeY', () => {
     expect(laneX(0, V10C.rail.judgeY, 2)).toBeCloseTo(V10C.rail.cx - widthAt(V10C.rail.judgeY) / 4, 6);
-    expect(judgeCenter(0, 2).y).toBe(V10C.rail.judgeY);
-    expect(judgeCenter(1, 2).y).toBe(V10C.rail.judgeY);
+    expect(judgeCenter(0, 2).y).toBe(1055);
+    expect(judgeCenter(1, 2).y).toBe(1055);
   });
   it('4레인 판정 중심은 같은 높이에서 레일의 각 레인 가운데에 있다', () => {
     const centers = [0, 1, 2, 3].map((lane) => judgeCenter(lane, 4));
-    expect(centers.map(({ y }) => y)).toEqual([947, 947, 947, 947]);
+    expect(centers.map(({ y }) => y)).toEqual([1055, 1055, 1055, 1055]);
     expect(centers.map(({ x }) => x)).toEqual([0, 1, 2, 3].map((lane) => laneX(lane, V10C.rail.judgeY, 4)));
   });
   it('판정 표시의 가로 반폭은 4레인 58 / 2레인 70', () => {
@@ -49,16 +50,30 @@ describe('하단 캐릭터와 키 안내', () => {
     expect(crop.height).toBeLessThan(120);
   });
 
-  it.each([2, 4])('%i레인 키 안내는 판정 표시와 캐릭터 사이에 들어간다', (lanes) => {
+  it.each([
+    [2, [225.09, 494.91], 1139.2],
+    [4, [157.64, 256.55, 463.45, 562.36], 1128.88],
+  ] as const)('%i레인 키 안내는 판정 표시 아래에서 캐릭터를 가리지 않는다', (lanes, expectedXs, expectedY) => {
+    const home = heroCrop(300, 320, V10C.bottom.hero.home);
     const strike = heroCrop(352, 360, V10C.bottom.hero.strike);
-    expect(judgeKeyLabelY(lanes)).toBeGreaterThan(V10C.rail.judgeY + judgeRadius(lanes) * 0.86);
-    expect(judgeKeyLabelY(lanes) + V10C.judgeCircle.labelFontPx / 2).toBeLessThan(strike.top);
+    const heroHalfWidth = Math.max(-home.left, home.left + home.width, -strike.left, strike.left + strike.width);
+    const labelHalfSize = V10C.judgeCircle.labelFontPx / 2;
+    const diamondBottom = V10C.rail.judgeY + judgeRadius(lanes) * judgeHeightRatio(V10C.judgeShape);
+    expect(judgeKeyLabelY(lanes)).toBeCloseTo(expectedY);
+    expect(judgeKeyLabelY(lanes) - labelHalfSize).toBeGreaterThan(diamondBottom + V10C.judgeCircle.lineWidth);
+    expectedXs.forEach((expectedX, lane) => {
+      const labelX = judgeKeyLabelX(lane, lanes);
+      expect(labelX).toBeCloseTo(expectedX);
+      expect(Math.abs(labelX - judgeCenter(lane, lanes).x) + labelHalfSize).toBeLessThan(judgeRadius(lanes));
+      expect(Math.abs(labelX - home.anchorX) - labelHalfSize - V10C.feel.shakePx).toBeGreaterThan(heroHalfWidth);
+    });
   });
 
   it.each([
     ['home', 300, 320, 0.60],
     ['strike', 352, 360, 0.58],
   ] as const)('%s 자세를 좌우 반전해도 실제 허리 좌표는 같다', (pose, imageWidth, imageHeight, waistX) => {
+    expect(V10C.bottom.hero.anchor).toEqual({ x: 360, y: 1196 });
     for (const mirror of [false, true]) {
       const crop = heroCrop(imageWidth, imageHeight, V10C.bottom.hero[pose], mirror);
       expect(crop.scaleX).toBe(mirror ? -1 : 1);

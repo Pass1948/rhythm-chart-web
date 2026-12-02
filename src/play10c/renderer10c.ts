@@ -12,7 +12,7 @@ import barShape from './barShape.json' with { type: 'json' };
 import { V10C, V10C_VIEW } from './config10c';
 import { loadImages10c, type Images10c } from './images10c';
 import {
-  drainStep, edgeL, edgeR, gaugeLines, heroCrop, hpRatio, judgeCenter, judgeKeyLabelY, judgeRadius, monsterRect, notePose, noteY, titleScrollOffset, widthAt,
+  drainStep, edgeL, edgeR, gaugeLines, heroCrop, hpRatio, judgeCenter, judgeKeyLabelX, judgeKeyLabelY, judgeRadius, monsterRect, notePose, noteY, titleScrollOffset, widthAt,
   type NotePose,
 } from './geometry10c';
 
@@ -492,7 +492,7 @@ export class Renderer10C implements GameRenderer {
         ctx.fillStyle = 'rgba(255,246,238,.75)';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(label, x, judgeKeyLabelY(n));
+        ctx.fillText(label, judgeKeyLabelX(i, n), judgeKeyLabelY(n));
         ctx.restore();
       }
     }

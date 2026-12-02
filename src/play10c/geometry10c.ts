@@ -25,6 +25,14 @@ export function judgeRadius(laneCount: number): number {
   return laneCount === 4 ? V10C.judgeCircle.radius4 : V10C.judgeCircle.radius2;
 }
 
+/** 4레인 안쪽 키 안내는 고정된 캐릭터를 피하도록 같은 레인 안에서 바깥쪽에 놓는다. */
+export function judgeKeyLabelX(lane: number, laneCount: number): number {
+  const x = laneX(lane, R.judgeY, laneCount);
+  if (laneCount !== 4 || (lane !== 1 && lane !== 2)) return x;
+  const direction = lane === 1 ? -1 : 1;
+  return x + direction * V10C.judgeCircle.innerLabelOutwardOffset4;
+}
+
 export function judgeKeyLabelY(laneCount: number): number {
   return R.judgeY + judgeRadius(laneCount) * judgeHeightRatio(V10C.judgeShape) + V10C.judgeCircle.labelOffset;
 }
