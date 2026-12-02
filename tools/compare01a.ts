@@ -116,7 +116,7 @@ for (const m of manifest) {
     // 새 후보로 만든 결과 (같은 옵션)
     const mine2 = generateChart({ ...analyses[m.id]!, song: refAnalysis.song }, ref.options);
     rows.push(
-      `| ${g.key} | ${ref.result.stats.total} | ${mine.stats.total} | ${same ? '같음' : '다름'} | ${mine2.stats.total} | ${ref.result.stats.tap_percent}/${ref.result.stats.hold_percent}/${ref.result.stats.burst_percent} | ${mine2.stats.tap_percent}/${mine2.stats.hold_percent}/${mine2.stats.burst_percent} | ${ref.result.validation.error_count} | ${mine.validation.error_count} | ${mine2.validation.error_count} |`,
+      `| ${g.key} | ${ref.result.stats.total} | ${mine.stats.total} | ${same ? '같음' : '다름'} | ${mine2.stats.total} | ${ref.result.stats.tap_percent}/${ref.result.stats.hold_percent}/${ref.result.stats.burst_percent} | ${mine2.stats.tap_percent}/${mine2.stats.hold_percent} | ${ref.result.validation.error_count} | ${mine.validation.error_count} | ${mine2.validation.error_count} |`,
     );
   }
 }
@@ -124,7 +124,7 @@ out(`- 결과: ${exact} / ${exactTotal} 조합에서 노트 목록이 원본과 
 out();
 out('### 3-2. 조합별 표 (원본 후보 → 원본/새 엔진 노트 수·같은지, 새 후보 → 노트 수·비율, 검증 오류 수)');
 out();
-out('| 조합 | 원본 노트 수 | 이식 노트 수(같은 입력) | 같은지 | 새 후보로 만든 노트 수 | 원본 비율 탭/롱/연타(%) | 새 후보 비율(%) | 원본 오류 | 이식 오류 | 새 후보 오류 |');
+out('| 조합 | 원본 노트 수 | 이식 노트 수(같은 입력) | 같은지 | 새 후보로 만든 노트 수 | 원본 비율 탭/롱/연타(%) | 새 후보 비율 탭/롱(%) | 원본 오류 | 이식 오류 | 새 후보 오류 |');
 out('|---|---|---|---|---|---|---|---|---|---|');
 for (const r of rows) out(r);
 

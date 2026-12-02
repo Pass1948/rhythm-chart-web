@@ -105,7 +105,7 @@ describe('로컬 API: 곡 흐름', () => {
     expect(wave.max.length).toBeGreaterThan(100);
     expect(analysis.beats.bpm_candidates.some((c: { bpm: number }) => Math.abs(c.bpm - 120) < 1.5)).toBe(true);
 
-    const gen = await api.generate({ song: info.id, difficulty: 'NORMAL', lane_mode: 'alternate', ratios: { tap: 70, hold: 20, burst: 10 }, hold_beats: 1, burst_count: 8, grid_division: 8 });
+    const gen = await api.generate({ song: info.id, difficulty: 'NORMAL', grid_division: 8 });
     expect(gen.stats.total).toBeGreaterThan(5);
     expect(gen.chart.song.audio_file).toBe('테스트곡.wav');
     expect(gen.chart.song.title).toBe('테스트곡');

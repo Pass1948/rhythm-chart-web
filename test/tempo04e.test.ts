@@ -161,7 +161,7 @@ describe('노트 생성이 변속 구간을 따른다', () => {
   // 첫 박 500ms = tick 960 이 되도록 시작점을 정한다
   const offset = 500 - 600;
   const analysis = makeAnalysis(candidatesFromBeats(BEATS), 100, offset, 40000, BEATS);
-  const melody = generateChart(analysis, { bpm_map: entries, audio_offset_ms: offset, ratios: { tap: 70, hold: 20, burst: 10 } });
+  const melody = generateChart(analysis, { bpm_map: entries, audio_offset_ms: offset, ratios: { tap: 80, hold: 20 } });
 
   it('채보에 구간 전체가 그대로 남는다 (분석의 대표 BPM 으로 덮어쓰지 않음)', () => {
     expect(melody.chart.timing.bpm_map.map((e) => [e.tick, e.bpm])).toEqual([[0, 100], [20160, 130], [43200, 110]]);
@@ -202,7 +202,7 @@ describe('BPM 구간이 하나뿐인 곡은 이전과 결과가 완전히 같다
   it('classic·reference·unified × 쉬움·보통·어려움 9가지 모두 예전과 같고, 채보에 저장된 구간을 넘겨도 같다', () => {
     for (const mode of ['classic', 'reference', 'unified']) {
       for (const diff of ['EASY', 'NORMAL', 'HARD']) {
-        const opt = { design_mode: mode, difficulty: diff, ratios: { tap: 60, hold: 20, burst: 20 } };
+        const opt = { design_mode: mode, difficulty: diff, ratios: { tap: 80, hold: 20 } };
         const plain = generateChart(singleBpmAnalysis(), opt);
         const viaChart = generateChart(singleBpmAnalysis(), { ...opt, bpm_map: [beatEntry(0, 120)], audio_offset_ms: 0 });
         expect(generateChart(singleBpmAnalysis(),{difficulty:diff}).notes).toEqual(plain.notes);

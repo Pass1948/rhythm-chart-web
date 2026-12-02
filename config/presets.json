@@ -15,7 +15,7 @@
       "id": "mix", "name": "종합 (기본)", "enabled": true,
       "description": "음악 전체를 듣고 박자와 노트 위치를 자동으로 찾습니다.",
       "settings": {"detector": "hybrid", "sensitivity": 60, "min_gap_ms": 75,
-                   "ratios": {"tap": 70, "hold": 20, "burst": 10}, "hold_beats": 1.0, "burst_count": 8,
+                   "ratios": {"tap": 80, "hold": 20}, "hold_beats": 1.0,
                    "difficulty": "NORMAL", "lane_mode": "alternate"}
     },
     {
@@ -27,28 +27,28 @@
       "id": "bass", "name": "베이스·킥 중심", "enabled": true,
       "description": "낮은 소리(킥 드럼·베이스)가 시작되는 지점을 중심으로 노트를 찾습니다. 박자감이 또렷한 곡에 좋습니다.",
       "settings": {"detector": "bass", "sensitivity": 60, "min_gap_ms": 100,
-                   "ratios": {"tap": 70, "hold": 20, "burst": 10}, "hold_beats": 1.0, "burst_count": 8,
+                   "ratios": {"tap": 80, "hold": 20}, "hold_beats": 1.0,
                    "difficulty": "NORMAL", "lane_mode": "alternate"}
     },
     {
       "id": "drums", "name": "드럼 중심 (근사)", "enabled": true,
       "description": "음악에서 드럼 같은 순간적인 소리만 골라 노트를 찾습니다(킥·스네어·하이햇). 악기를 진짜로 분리하는 것이 아니라 소리 특징으로 추정하는 근사 방식이라 다른 악기가 섞일 수 있습니다.",
       "settings": {"detector": "drums", "sensitivity": 60, "min_gap_ms": 70,
-                   "ratios": {"tap": 75, "hold": 10, "burst": 15}, "hold_beats": 0.5, "burst_count": 8,
+                   "ratios": {"tap": 90, "hold": 10}, "hold_beats": 0.5,
                    "difficulty": "NORMAL", "lane_mode": "alternate"}
     },
     {
       "id": "melody", "name": "멜로디 중심 (근사)", "enabled": true,
       "description": "음악에서 길게 이어지는 소리(멜로디·화음)를 골라, 음높이가 바뀌는 순간에 노트를 찾습니다. 악기를 진짜로 분리하는 것이 아니라 소리 특징으로 추정하는 근사 방식이라 드럼 소리가 일부 섞일 수 있습니다.",
       "settings": {"detector": "melody", "sensitivity": 60, "min_gap_ms": 120,
-                   "ratios": {"tap": 55, "hold": 35, "burst": 10}, "hold_beats": 1.0, "burst_count": 8,
+                   "ratios": {"tap": 65, "hold": 35}, "hold_beats": 1.0,
                    "difficulty": "NORMAL", "lane_mode": "alternate"}
     },
     {
       "id": "vocal", "name": "보컬 중심 (근사)", "enabled": true,
       "description": "보컬은 보통 가운데에서 들린다는 점을 이용해, 가운데 소리의 목소리 대역(300~3400Hz)이 시작되는 지점에 노트를 찾습니다. 근사 방식이라 가운데에 있는 다른 악기가 섞일 수 있고, 모노 음원은 가운데 소리를 따로 뽑을 수 없어 정확도가 낮습니다.",
       "settings": {"detector": "vocal", "sensitivity": 60, "min_gap_ms": 100,
-                   "ratios": {"tap": 60, "hold": 30, "burst": 10}, "hold_beats": 1.0, "burst_count": 8,
+                   "ratios": {"tap": 70, "hold": 30}, "hold_beats": 1.0,
                    "difficulty": "NORMAL", "lane_mode": "alternate"}
     }
   ],
@@ -135,11 +135,11 @@
     "unified": "통합 규칙 (히트러스 규칙 + 레퍼런스 보정 — 구간·목표 밀도·레인 규칙 검사)"
   },
   "unified_rules": {
-    "_설명": "통합 규칙 모드의 난이도별 기준입니다. 바꾸고 싶은 항목만 적으면 됩니다. 항목: nps_base(목표 초당 노트 수), max_nps(1초 최대), global_gap_ms(두 레인 합친 최소 간격), same_lane_gap_ms(같은 레인 최소 간격), hold_percent(롱노트 상한 %), hold_beats, hold_cap_multiplier, hold_inner_cap(롱노트 1개 안 최대 노트), hold_inner_avg(롱노트 1개당 평균), run_dense/run_sparse(같은 레인 연속 한도: 촘촘/성긴 구간), trill_8th/trill_16th(좌우 번갈아 한도), switch_prob, lane_balance, dense_limits([[간격(박), 최대 초, 최대 개수(0=제한없음)]]), stream_rest_beats, burst_rest_beats, bursts_per_min, burst_min_gap_s, burst_max_len_s",
+    "_설명": "통합 규칙 모드의 난이도별 기준입니다. 바꾸고 싶은 항목만 적으면 됩니다. 항목: nps_base(목표 초당 노트 수), max_nps(1초 최대), global_gap_ms(두 레인 합친 최소 간격), same_lane_gap_ms(같은 레인 최소 간격), hold_percent(롱노트 상한 %), hold_beats, hold_cap_multiplier, hold_inner_cap(롱노트 1개 안 최대 노트), hold_inner_avg(롱노트 1개당 평균), run_dense/run_sparse(같은 레인 연속 한도: 촘촘/성긴 구간), trill_8th/trill_16th(좌우 번갈아 한도), switch_prob, lane_balance, dense_limits([[간격(박), 최대 초, 최대 개수(0=제한없음)]]), stream_rest_beats",
     "EASY": {}, "NORMAL": {}, "HARD": {}
   },
   "reference_rules": {
-    "_설명": "레퍼런스 규칙 모드의 난이도별 기준입니다. 바꾸고 싶은 항목만 적으면 됩니다. 예: \"NORMAL\": {\"switch_prob\": 0.5}. 항목: ratios, hold_beats, hold_cap_multiplier, burst_count, burst_max_beats, switch_prob(좌우 전환 확률), max_same_lane_run, max_zigzag, lane_balance, hold_inner_max, burst_rest_beats, dense_limits",
+    "_설명": "레퍼런스 규칙 모드의 난이도별 기준입니다. 바꾸고 싶은 항목만 적으면 됩니다. 예: \"NORMAL\": {\"switch_prob\": 0.5}. 항목: ratios, hold_beats, hold_cap_multiplier, switch_prob(좌우 전환 확률), max_same_lane_run, max_zigzag, lane_balance, hold_inner_max, dense_limits",
     "EASY": {}, "NORMAL": {}, "HARD": {}
   },
   "lane_modes": {
@@ -161,6 +161,6 @@
     "hand_balance_tolerance": 0.06,
     "pattern_bars": [1, 2]
   },
-  "generation": {"grid_tolerance_ms": 30, "burst_gap_ms": 130, "burst_min_hits": 4, "hold_cap_multiplier": 2.0, "burst_max_beats": 8, "seed": 19491,
+  "generation": {"grid_tolerance_ms": 30, "hold_cap_multiplier": 2.0, "seed": 19491,
                  "grid_tolerance_presets": {"strict": 30, "normal": 45, "loose": 60}}
 }

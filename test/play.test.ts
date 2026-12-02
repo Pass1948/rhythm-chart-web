@@ -45,7 +45,7 @@ async function makeCharts(): Promise<Array<{ name: string; chart: ChartV2 }>> {
   const sets = [
     { name: 'NORMAL', options: { difficulty: 'NORMAL' } },
     { name: 'EASY', options: { difficulty: 'EASY', design_mode: 'reference' } },
-    { name: 'HARD', options: { difficulty: 'HARD', design_mode: 'unified', allow_burst: true } },
+    { name: 'HARD', options: { difficulty: 'HARD', design_mode: 'unified' } },
   ] as const;
   return sets.map((s) => ({ name: s.name, chart: generateChart(analysis, s.options as never).chart }));
 }

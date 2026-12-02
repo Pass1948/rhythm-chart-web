@@ -34,7 +34,7 @@ export function resolveOptions(options:GenerateOptions={}, presets:Presets=loadP
   const hold=Math.min(rules.hold,Math.max(0,options.hold_percent ?? rules.hold));
   return {difficulty,rules,grid_division:grid,tolerance,density,nps:cfg.nps_base*density,
     chord:Math.min(rules.chord,Math.max(0,options.four_key_simultaneous ?? rules.chord)),
-    ratios:{tap:100-hold,hold,burst:0},allow_burst:false,key_mode:4,design_mode:'unified'};
+    ratios:{tap:100-hold,hold},key_mode:4,design_mode:'unified'};
 }
 export function npsStats(notes: ChartNote[], bpmMap: BpmMap): NpsStats {
   if (!notes.length) return { avg: 0.0, max: 0.0, p90: 0.0 };
@@ -59,8 +59,8 @@ export function npsStats(notes: ChartNote[], bpmMap: BpmMap): NpsStats {
 /** 노트 종류별 개수와 실제 비율(%). */
 export function typeStats(notes: ChartNote[]): TypeStats {
   const total = notes.length;
-  const out: TypeStats = { total, tap: 0, hold: 0, burst: 0, tap_percent: 0, hold_percent: 0, burst_percent: 0 };
-  for (const t of ['tap', 'hold', 'burst'] as const) {
+  const out: TypeStats = { total, tap: 0, hold: 0, tap_percent: 0, hold_percent: 0 };
+  for (const t of ['tap', 'hold'] as const) {
     const c = notes.filter((n) => n.type === t).length;
     out[t] = c;
     out[`${t}_percent`] = total ? Math.round((1000.0 * c) / total) / 10 : 0.0;

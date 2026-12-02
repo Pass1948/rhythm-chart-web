@@ -12,8 +12,6 @@ import { readBundle } from '../src/storage/bundle.ts';
 import { writeZip } from '../src/storage/zip.ts';
 // @ts-expect-error 편집기 JS 모듈(타입 선언 없음)
 import { BURST_CLOSED_REASON, makeClip, setKeyMode, tryAdd, tryMoveGroup, tryPaste, tryUpdate } from '../src/editor/js/edit_rules.js';
-// @ts-expect-error 편집기 JS 모듈
-import { applyRatio, withoutBurst } from '../src/editor/js/ratio_rules.js';
 
 const SONG_HEADER_TEXT =
   'id : int,name : string,attribute : string,stage : string,bpm : float,bpmMin : float,bpmMax : float,hasTempoChange : bool,durationMs : int,audioKey : string,syncOffsetMs : float,enabled : bool,sourceKey : string,audioHash : string,syncedAt : string';
@@ -190,18 +188,12 @@ describe('2.2 테이블 개편 · 번들 v2', () => {
 });
 
 describe('2.2 생성·편집에서 연타 경로 닫기', () => {
-  it('⑫ 생성 옵션: 연타 비율·연타 넣기를 줘도 0·꺼짐', () => {
-    const opt = resolveOptions({ ratios: { tap: 60, hold: 20, burst: 20 }, allow_burst: true, design_mode: 'unified' });
-    expect(opt.ratios.burst).toBe(0);
-    expect(opt.ratios.tap).toBe(90);
-    expect(opt.allow_burst).toBe(false);
-    const ref = resolveOptions({ design_mode: 'reference' });
-    expect([ref.ratios.burst, ref.allow_burst]).toEqual([0, false]);
-  });
-
-  it('⑬ 비율 입력 규칙: 옛 저장값의 연타 비율은 0 으로 돌린다', () => {
-    expect(withoutBurst({ tap: 70, hold: 20, burst: 10 })).toEqual({ tap: 80, hold: 20, burst: 0 });
-    expect(applyRatio({ tap: 70, hold: 20, burst: 10 }, 'hold', '30').requested).toEqual({ tap: 70, hold: 30, burst: 0 });
+  it('⑫ 예전 생성 옵션의 연타 필드는 무시하고 단타·롱노트 비율만 반환한다', () => {
+    const legacyOptions = { ratios: { tap: 60, hold: 20, burst: 20 }, allow_burst: true, burst_count: 8 };
+    const opt = resolveOptions(legacyOptions);
+    expect(opt.ratios).toEqual({ tap: 90, hold: 10 });
+    expect(opt).not.toHaveProperty('allow_burst');
+    expect(opt).not.toHaveProperty('burst_count');
   });
 
   it('⑭ 추가·붙여넣기·종류 전환·속성 편집이 연타를 거부, 연타 → 단타 전환은 허용', () => {
