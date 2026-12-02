@@ -1,6 +1,7 @@
 // 편집기 채보를 게임 로더 형식으로 읽는다. 겹친 노트는 유지하고 재생할 수 없는 노트만 안내 후 제외한다.
 import type { UnityChart } from '../core/chartIo.ts';
-import { ChartFormatError } from '../core/index.ts';
+import { ChartFormatError, UNITY_FORMAT_4KEY_SLIDE } from '../core/chartIo.ts';
+import { hasSlidePoints, SLIDE_PREVIEW_MESSAGE } from '../core/slidePoints.ts';
 import { parseChart, SUPPORTED_FORMAT, SUPPORTED_FORMAT_4KEY } from '../play/core/chart/chartLoader';
 import type { ChartNote } from '../play/core/chart/types';
 
@@ -39,10 +40,10 @@ export interface PlayChartOptions {
 export class PlayChartError extends Error {}
 
 /**
- * Unity 데이터에서 난이도 하나를 골라 원본 게임 로더(two-key-unity.v2)가 읽는 JSON 객체로 만든다.
+ * Unity 데이터에서 난이도 하나를 골라 게임 로더가 읽는 JSON 객체로 만든다.
  * 곡 시작 전(시간 음수) 노트는 뺀다. 나머지는 값을 바꾸지 않는다.
  */
-export function toLoaderJson(unity: UnityChart, difficulty: string): { json: Record<string, unknown>; keptSourceIndex: number[]; droppedBeforeStart: number; sourceCount: number; difficulty: string } {
+export function toLoaderJson(unity: UnityChart, difficulty: string) {
   const wanted = difficulty.toUpperCase();
   const found = unity.difficulties.find((d) => d.name.toUpperCase() === wanted) ?? unity.difficulties[0];
   if (found === undefined) throw new PlayChartError('채보에 난이도가 하나도 없어요. 편집기에서 먼저 채보를 만들어 주세요.');
@@ -54,16 +55,22 @@ export function toLoaderJson(unity: UnityChart, difficulty: string): { json: Rec
       dropped += 1;
       return;
     }
-    kept.push({ type: note.type, lane: note.lane, time_ms: note.time_ms, duration_ms: note.duration_ms, count: note.count });
+    kept.push({
+      type: note.type, lane: note.lane, time_ms: note.time_ms, duration_ms: note.duration_ms, count: note.count,
+      ...(note.slide_points === undefined ? {} : { slide_points: note.slide_points }),
+    });
     keptSourceIndex.push(index);
   });
   const json: Record<string, unknown> = {
-    format: unity.format === SUPPORTED_FORMAT_4KEY ? SUPPORTED_FORMAT_4KEY : SUPPORTED_FORMAT,
+    format: unity.format === UNITY_FORMAT_4KEY_SLIDE || unity.format === SUPPORTED_FORMAT_4KEY ? unity.format : SUPPORTED_FORMAT,
     song: { title: unity.song.title, artist: unity.song.artist, audio_file: unity.song.audio_file, duration_ms: unity.song.duration_ms },
     lanes: unity.lanes,
     difficulties: [{ name: found.name, level: found.level, notes: kept }],
   };
-  return { json, keptSourceIndex, droppedBeforeStart: dropped, sourceCount: found.notes.length, difficulty: found.name.toUpperCase() };
+  return {
+    json, keptSourceIndex, droppedBeforeStart: dropped, sourceCount: found.notes.length,
+    difficulty: found.name.toUpperCase(), hasSlides: hasSlidePoints(found.notes),
+  };
 }
 
 /**
@@ -71,8 +78,9 @@ export function toLoaderJson(unity: UnityChart, difficulty: string): { json: Rec
  * startMs 가 있으면 그 앞의 노트는 뺀다.
  */
 export function toPlayChart(unity: UnityChart, difficulty: string, options: PlayChartOptions = {}): PlayChartBuild {
-  if (unity.format !== SUPPORTED_FORMAT && unity.format !== SUPPORTED_FORMAT_4KEY) throw new ChartFormatError(`채보 형식이 "${unity.format}" 입니다. 편집기의 Unity용 내보내기 결과만 쓸 수 있어요.`);
+  if (unity.format !== SUPPORTED_FORMAT && unity.format !== SUPPORTED_FORMAT_4KEY && unity.format !== UNITY_FORMAT_4KEY_SLIDE) throw new ChartFormatError(`채보 형식이 "${unity.format}" 입니다. 편집기의 Unity용 내보내기 결과만 쓸 수 있어요.`);
   const loaded = toLoaderJson(unity, difficulty);
+  if (loaded.hasSlides) throw new PlayChartError(SLIDE_PREVIEW_MESSAGE);
   const parsed = parseChart(loaded.json, { preview: true });
   if (!parsed.ok) throw new PlayChartError(`게임 화면에서 칠 수 없는 채보예요. ${parsed.errors[0] ?? ''}`);
   const all = parsed.chart.difficulties.get(loaded.difficulty);

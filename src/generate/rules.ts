@@ -1,5 +1,6 @@
 ﻿import type { ChartNote } from '../core/schema.ts';
 import type { BpmMap } from '../core/timing.ts';
+import type { TimedSlidePoint } from '../core/slidePoints.ts';
 import { pyRound } from '../core/util.ts';
 import presets from '../../config/presets.json';
 
@@ -8,12 +9,26 @@ export function thumbRules(name: string) {
   return table[name.toUpperCase() as keyof typeof table] ?? table.NORMAL;
 }
 
-export function thumbIssues(notes: ChartNote[], map: BpmMap, offset: number, r: ReturnType<typeof thumbRules>) {
-  const timed = notes.filter(n => typeof n.lane === 'number').map(n => ({
-    ...n, hand: Number(n.lane) < 2 ? 0 : 1,
-    ms: pyRound(map.tickToMs(n.tick) + offset),
-    end: pyRound(map.tickToMs(n.tick + (n.length_tick || 0)) + offset),
-  })).sort((a,b) => a.tick-b.tick || a.id-b.id);
+export function thumbIssues(
+  notes: ChartNote[], map: BpmMap, offset: number, r: ReturnType<typeof thumbRules>,
+  slides?: ReadonlyMap<ChartNote, readonly TimedSlidePoint[]>,
+) {
+  const hasSlides = Boolean(slides?.size);
+  const single = notes.filter(n => typeof n.lane === 'number');
+  const timed = single.flatMap(n => {
+    const points = slides?.get(n) ?? [];
+    const end = pyRound(map.tickToMs(n.tick + (n.length_tick || 0)) + offset);
+    const inputs = [
+      { lane: Number(n.lane), ms: pyRound(map.tickToMs(n.tick) + offset) },
+      ...points.map(({ lane, timeMs }) => ({ lane, ms: timeMs })),
+    ];
+    // 경유점은 도착 레인의 새 입력이다. 이전 레인의 명목상 유지는 같은 시각에 끝난다.
+    return inputs.map((input, i) => ({
+      ...n,
+      lane: input.lane, hand: input.lane < 2 ? 0 : 1, ms: input.ms,
+      end: inputs[i + 1]?.ms ?? end, noteEnd: end, isHead: i === 0,
+    }));
+  }).sort((a,b) => (hasSlides ? a.ms-b.ms : a.tick-b.tick) || a.id-b.id);
   type N = typeof timed[number];
   const issues: {code:string, level:string, message:string, note_ids:number[]}[] = [];
   function add(code:string, message:string, group:N[], level='warning') {
@@ -21,8 +36,9 @@ export function thumbIssues(notes: ChartNote[], map: BpmMap, offset: number, r: 
   }
   const groups = new Map<number,N[]>();
   for (const n of timed) {
-    if (!groups.has(n.tick)) groups.set(n.tick, []);
-    groups.get(n.tick)!.push(n);
+    const time = hasSlides ? n.ms : n.tick;
+    if (!groups.has(time)) groups.set(time, []);
+    groups.get(time)!.push(n);
   }
   const history:N[] = [];
   const lastLane = new Map<number,N>();
@@ -48,17 +64,19 @@ export function thumbIssues(notes: ChartNote[], map: BpmMap, offset: number, r: 
       if (hand && hand.ms===ms) add('same_hand_at_once','한 손에 두 입력이 겹칩니다.',[hand,n],'error');
       else if (hand && ms-hand.ms<r.handGap) add('R1','같은 손 입력 간격이 짧습니다.',[hand,n]);
       if (lane && ms-lane.ms<r.laneGap) add('R2','같은 레인 입력 간격이 짧습니다.',[lane,n]);
-      if (hold && ms>=hold.end && ms-hold.end<r.release) add('L3','롱노트를 뗀 뒤 여유가 부족합니다.',[hold,n]);
+      if (hold && (n.isHead || hold.id !== n.id) && ms>=hold.end && ms-hold.end<r.release) add('L3','롱노트를 뗀 뒤 여유가 부족합니다.',[hold,n]);
       for (const h of active) {
         if (h.hand===n.hand) add('held_hand','롱노트를 누르는 손에 입력이 겹칩니다.',[h,n],'error');
         else if (!r.inner || (hand && hand.ms>=h.ms && ms-hand.ms<r.inner)) add('L4','롱노트 중 반대 손 입력 제한을 넘었습니다.',[hand && hand.ms>=h.ms ? hand:h,n]);
       }
       if (!r.inner && group.length>1 && group.some(x=>x.type==='hold') && n===first) add('L4','롱노트 시작에 반대 손 입력이 있습니다.',group);
       if (n.type==='hold') {
-        const min = Math.max(r.holdMs, 60000/map.entryAt(n.tick).bpm*r.beats);
-        if (n.end-ms<min) add('L1','롱노트 길이가 짧습니다.',[n]);
-        if (n.end-ms>r.maxHold) add('L2','롱노트 길이가 깁니다.',[n]);
-        holds.push(n);
+        if (n.isHead) {
+          const min = Math.max(r.holdMs, 60000/map.entryAt(n.tick).bpm*r.beats);
+          if (n.noteEnd-ms<min) add('L1','롱노트 길이가 짧습니다.',[n]);
+          if (n.noteEnd-ms>r.maxHold) add('L2','롱노트 길이가 깁니다.',[n]);
+          holds.push(n);
+        }
         lastHold.set(n.hand,n);
       }
       history.push(n);
@@ -73,6 +91,6 @@ export function thumbIssues(notes: ChartNote[], map: BpmMap, offset: number, r: 
     prev=group;
   }
   if (100*chords.length>r.chord*groups.size) add('R7','동시 입력 비율을 넘었습니다.',chords);
-  if (100*holds.length>r.hold*timed.length) add('L5','롱노트 비율을 넘었습니다.',holds);
+  if (100*holds.length>r.hold*single.length) add('L5','롱노트 비율을 넘었습니다.',holds);
   return issues;
 }

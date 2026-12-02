@@ -1,4 +1,6 @@
-// 채보 로더: two-key-unity.v2 JSON 을 읽고 검사해서 게임용 채보로 바꾼다. 오류 문구는 쉬운 한국어.
+// Unity JSON을 검사해서 게임용 채보로 바꾼다. 오류 문구는 쉬운 한국어.
+import { UNITY_FORMAT_4KEY_SLIDE } from '../../../core/chartIo.ts';
+import { checkSlideOverlaps, readSlidePoints } from '../../../core/slidePoints.ts';
 import type { Chart, ChartNote, KeyMode, NoteLane, NoteType, ParseResult, SelectedDifficulty } from './types';
 
 /** 이 로더가 읽을 수 있는 형식 이름 */
@@ -22,7 +24,7 @@ function isNonNegativeInteger(value: unknown): value is number {
 }
 
 /** 노트 하나를 검사해 게임용 노트로 바꾼다. 문제가 있으면 오류 문구를 errors 에 넣고 null 을 돌려준다. */
-function parseNote(raw: unknown, number: number, errors: string[], prefix: string, keyMode: KeyMode = 2): ChartNote | null {
+function parseNote(raw: unknown, number: number, errors: string[], prefix: string, keyMode: KeyMode, supportsSlides: boolean): ChartNote | null {
   const label = `${prefix}채보 ${number}번째 노트`;
   if (!isObject(raw)) {
     errors.push(`${label}의 모양이 올바르지 않습니다.`);
@@ -77,12 +79,21 @@ function parseNote(raw: unknown, number: number, errors: string[], prefix: strin
   }
 
   if (errors.length > before) return null;
+  const points = readSlidePoints(raw.slide_points, 'time_ms', {
+    start: time as number, end: (time as number) + (duration as number), lane,
+    allowField: keyMode === 4 && noteType === 'hold', allowPoints: supportsSlides,
+  });
+  if (typeof points === 'string') {
+    errors.push(`${label}: ${points}`);
+    return null;
+  }
   return {
     type: noteType,
     lane: lane as NoteLane,
     timeMs: time as number,
     durationMs: duration as number,
     count: count as number,
+    ...(points.length ? { slidePoints: points.map(({ time, lane, shape }) => ({ timeMs: time, lane, shape })) } : {}),
   };
 }
 
@@ -100,6 +111,7 @@ function checkOverlaps(notes: ChartNote[], errors: string[], prefix: string, key
     let lastIndex = -1;
     notes.forEach((note, index) => {
       if (note.lane !== lane) return;
+      if (note.slidePoints?.length) return; // 아래 유지 구간·전환 창 검사에 포함한다.
       if (note.timeMs === lastTime) {
         errors.push(`${prefix}채보 ${index + 1}번째 노트가 ${lastIndex + 1}번째 노트와 같은 레인, 같은 시간에 겹쳐 있습니다.`);
       } else if (note.timeMs < lastEnd) {
@@ -108,6 +120,14 @@ function checkOverlaps(notes: ChartNote[], errors: string[], prefix: string, key
       lastTime = note.timeMs;
       lastEnd = Math.max(lastEnd, noteEnd(note));
       lastIndex = index;
+    });
+  }
+  if (notes.some((note) => note.slidePoints?.length)) {
+    checkSlideOverlaps(notes.map((note, index) => ({
+      source: index + 1, type: note.type, lane: note.lane,
+      start: note.timeMs, end: noteEnd(note), points: note.slidePoints,
+    })), (slide, other) => {
+      errors.push(`${prefix}채보 ${slide}번째 슬라이드 롱노트의 유지 구간 또는 전환 창에 같은 레인의 ${other}번째 노트가 겹칩니다.`);
     });
   }
   // 연타 구간 안에는 다른 노트가 있으면 안 된다
@@ -135,13 +155,17 @@ export function parseChart(json: unknown, options: { preview?: boolean } = {}): 
   if (!isObject(json)) {
     return { ok: false, errors: ['채보 파일이 올바른 JSON 객체가 아닙니다.'] };
   }
-  if (json.format !== SUPPORTED_FORMAT && json.format !== SUPPORTED_FORMAT_4KEY) {
+  const supportsSlides = json.format === UNITY_FORMAT_4KEY_SLIDE;
+  if (json.format !== SUPPORTED_FORMAT && json.format !== SUPPORTED_FORMAT_4KEY && !supportsSlides) {
     return {
       ok: false,
-      errors: [`채보 형식이 "${String(json.format)}" 입니다. "${SUPPORTED_FORMAT}" 또는 "${SUPPORTED_FORMAT_4KEY}" 형식 파일만 읽을 수 있습니다.`],
+      errors: [`채보 형식이 "${String(json.format)}" 입니다. "${SUPPORTED_FORMAT}", "${SUPPORTED_FORMAT_4KEY}", "${UNITY_FORMAT_4KEY_SLIDE}" 형식 파일을 읽을 수 있습니다.`],
     };
   }
-  const keyMode: KeyMode = json.format === SUPPORTED_FORMAT_4KEY ? 4 : 2;
+  const keyMode: KeyMode = json.format === SUPPORTED_FORMAT ? 2 : 4;
+  if (supportsSlides && (json.key_mode ?? 4) !== 4) {
+    return { ok: false, errors: ['four-key-unity.v3는 4키 채보 형식입니다.'] };
+  }
   if (typeof json.lanes === 'number' && json.lanes !== keyMode) {
     return { ok: false, errors: [`채보 형식(${String(json.format)})과 레인 수(${json.lanes})가 맞지 않습니다. ${keyMode}키 채보는 레인 수가 ${keyMode}여야 합니다.`] };
   }
@@ -171,7 +195,7 @@ export function parseChart(json: unknown, options: { preview?: boolean } = {}): 
     const indexedNotes: Array<{ note: ChartNote; index: number }> = [];
     const noteErrors: string[] = [];
     rawDifficulty.notes.forEach((rawNote: unknown, noteIndex: number) => {
-      const note = parseNote(rawNote, noteIndex + 1, noteErrors, prefix, keyMode);
+      const note = parseNote(rawNote, noteIndex + 1, noteErrors, prefix, keyMode, supportsSlides);
       if (note !== null) indexedNotes.push({ note, index: noteIndex });
     });
     if (noteErrors.length > 0) {

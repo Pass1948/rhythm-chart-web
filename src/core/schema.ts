@@ -91,6 +91,12 @@ export interface Timing {
   bpm_map: BpmEntry[];
   grid_map: GridEntry[];
 }
+export type SlideShape = 'slant' | 'rect';
+export interface SlidePoint {
+  offset_tick: number;
+  lane: Exclude<Lane, 'both'>;
+  shape: SlideShape;
+}
 export interface ChartNote {
   id: number;
   type: NoteType | string;
@@ -98,6 +104,8 @@ export interface ChartNote {
   tick: number;
   length_tick?: number;
   count?: number;
+  /** 4키 롱노트의 헤드 기준 경유점. 생략하거나 비어 있으면 일반 롱노트. */
+  slide_points?: SlidePoint[];
 }
 export interface Difficulty {
   name: string;

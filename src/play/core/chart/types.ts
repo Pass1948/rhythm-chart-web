@@ -1,4 +1,5 @@
-// 채보 데이터 형식 (two-key-unity.v2 를 읽어 게임 안에서 쓰는 모양)
+// Unity 채보를 읽어 게임 안에서 쓰는 형식.
+import type { TimedSlidePoint } from '../../../core/slidePoints.ts';
 
 /** 노트 종류: 단타 / 롱노트 / 연타 */
 export type NoteType = 'tap' | 'hold' | 'burst';
@@ -21,6 +22,8 @@ export interface ChartNote {
   durationMs: number;
   /** 연타 필요 횟수. 연타만 의미 있음 */
   count: number;
+  /** 4키 롱노트 경유점. 시각은 곡 시작 기준 ms. */
+  slidePoints?: TimedSlidePoint[];
 }
 
 export interface Chart {

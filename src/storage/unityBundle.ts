@@ -4,7 +4,7 @@
  * ZIP 과 무관한 순수 함수들이다(16단계에서 폴더에 바로 쓸 때도 같은 함수를 쓴다).
  * v1 → v2 변경(2.2): 두 CSV 의 열 순서·개수 교체, 연타·keyMode·skillPointCount 열 삭제, artist·genre 는 테이블에 내보내지 않는다.
  */
-import { BpmMap, chartKeyMode, exportUnitySplit, sha256Hex } from '../core/index.ts';
+import { BpmMap, ChartFormatError, chartKeyMode, exportUnitySplit, sha256Hex } from '../core/index.ts';
 import type { ChartV2, UnityChart, UnityNote } from '../core/index.ts';
 
 export const BUNDLE_FORMAT = 'chart-bundle.v2';
@@ -223,7 +223,13 @@ export async function buildUnityBundle(input: BuildBundleInput): Promise<UnityBu
   if (chartKeyMode(chart) !== 4) throw new UnityBundleError('2키 채보는 아직 유니티로 보낼 수 없습니다. 4키 채보로 만들어 주세요.');
   if (!audioBlob) throw new UnityBundleError('이 곡의 음원 파일이 없어 내보낼 수 없습니다.');
 
-  const parts = exportUnitySplit(chart).filter((p) => p.difficulties[0]!.notes.length > 0);
+  let parts: UnityChart[];
+  try {
+    parts = exportUnitySplit(chart).filter((p) => p.difficulties[0]!.notes.length > 0);
+  } catch (error) {
+    if (error instanceof ChartFormatError) throw new UnityBundleError(error.message);
+    throw error;
+  }
   if (!parts.length) throw new UnityBundleError('노트가 있는 난이도가 없어 내보낼 수 없습니다.');
 
   const audioHash = await sha256Hex(await audioBlob.arrayBuffer());
@@ -238,7 +244,7 @@ export async function buildUnityBundle(input: BuildBundleInput): Promise<UnityBu
   const chartEntries: { difficulty: string; file: string; totalNotes: number }[] = [];
   const fileInfos: { name: string; bytes: number; sha256: string }[] = [{ name: audioFile, bytes: audioBlob.size, sha256: audioHash }];
 
-  for (const p of parts as UnityChart[]) {
+  for (const p of parts) {
     const d = p.difficulties[0]!;
     const diff = difficultyEnum(d.name);
     const file = `chart_${diff}.json`;

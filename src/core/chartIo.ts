@@ -19,7 +19,8 @@ import {
   newChart,
   nowIso,
 } from './schema.ts';
-import type { ChartNote, ChartV2, Difficulty } from './schema.ts';
+import type { ChartNote, ChartV2, Difficulty, SlidePoint } from './schema.ts';
+import { checkSlideOverlaps, hasSlidePoints, readEditSlidePoints, readSlidePoints, toUnitySlidePoints } from './slidePoints.ts';
 import { BpmMap } from './timing.ts';
 import { cloneJson, fmtG, pyRound } from './util.ts';
 import { validateIssues } from './validate.ts';
@@ -165,6 +166,10 @@ function importUnityFourKey(obj: Record<string, unknown>, rows: UnityDifficulty[
   chart.keyMode = 4;
   chart.lanes = 4;
   const map = new BpmMap(chart.timing.bpm_map);
+  const supportsSlides = String(obj.format ?? obj.schema_version).toLowerCase() === UNITY_FORMAT_4KEY_SLIDE;
+  if (supportsSlides && ((obj.key_mode ?? 4) !== 4 || (obj.lanes ?? 4) !== 4)) {
+    throw new ChartFormatError('four-key-unity.v3는 4키 채보 형식입니다.');
+  }
   chart.difficulties = rows.map((row) => ({
     name: normalizeFourKeyDifficulty(row.name),
     level: row.level ?? 0,
@@ -177,6 +182,24 @@ function importUnityFourKey(obj: Record<string, unknown>, rows: UnityDifficulty[
       if (note.type === NOTE_BURST) {
         result.lane = LANE_BOTH;
         result.count = note.count;
+      }
+      if (note.slide_points !== undefined) {
+        const points = readSlidePoints(note.slide_points, 'time_ms', {
+          start: note.time_ms, end: note.time_ms + note.duration_ms, lane: note.lane,
+          allowField: note.type === 'hold', allowPoints: supportsSlides,
+        });
+        const label = `[${row.name}] 노트 #${result.id}`;
+        if (typeof points === 'string') throw new ChartFormatError(`${label}: ${points}`);
+        result.slide_points = points.map(({ time, lane, shape }) => ({
+          offset_tick: map.msToTickInt(time - offset) - tick, lane, shape,
+        }));
+        if (points.length > 0) {
+          const converted = readEditSlidePoints(result, 4);
+          if (typeof converted === 'string') throw new ChartFormatError(`${label}: 틱으로 변환한 뒤 ${converted}`);
+          if (converted.some((point, i) => pyRound(map.tickToMs(tick + point.time) + offset) !== points[i]!.time)) {
+            throw new ChartFormatError(`${label}: 기본 BPM에서 슬라이드 경유점 시각을 보존할 수 없습니다.`);
+          }
+        }
       }
       return result;
     }),
@@ -336,13 +359,16 @@ export function exportEditJson(chart: ChartV2): string {
 export const UNITY_FORMAT = 'two-key-unity.v2'; // v2: 연타노트 lane = 'both'
 /** [10단계] 4키 Unity 내보내기 형식 이름. 2키 형식(two-key-unity.v2)은 그대로 두고 4키만 다른 이름을 쓴다. */
 export const UNITY_FORMAT_4KEY = 'four-key-unity.v2';
+export const UNITY_FORMAT_4KEY_SLIDE = 'four-key-unity.v3';
 
+export type UnitySlidePoint = Omit<SlidePoint, 'offset_tick'> & { time_ms: number };
 export interface UnityNote {
   type: string;
   lane: number | string;
   time_ms: number;
   duration_ms: number;
   count: number;
+  slide_points?: UnitySlidePoint[];
 }
 export interface UnityDifficulty {
   name: string;
@@ -366,30 +392,42 @@ export interface UnityChart {
 export function buildUnityData(chart: ChartV2): UnityChart {
   const bpmMap = new BpmMap(chart.timing.bpm_map, chart.timing.resolution ?? RESOLUTION);
   const offset = (chart.song.audio_offset_ms || 0) + (chart.song.decoder_delay_ms || 0);
+  const toMs = (tick: number): number => pyRound(bpmMap.tickToMs(tick) + offset);
+  const keyMode = chartKeyMode(chart);
   const judgeCfg = loadJudgeConfig();
   const difficulties: UnityDifficulty[] = chart.difficulties.map((diff: Difficulty) => {
     const sorted = [...diff.notes].sort((a, b) => a.tick - b.tick || laneSortKey(a.lane) - laneSortKey(b.lane));
     const out: UnityNote[] = sorted.map((n) => {
-      const start = pyRound(bpmMap.tickToMs(n.tick) + offset);
+      const start = toMs(n.tick);
       let duration = 0;
       if (n.type !== NOTE_TAP) {
-        const end = pyRound(bpmMap.tickToMs(n.tick + (n.length_tick as number)) + offset);
+        const end = toMs(n.tick + (n.length_tick as number));
         duration = Math.max(1, end - start);
       }
-      return {
+      const note: UnityNote = {
         type: n.type,
         lane: n.lane as number | string,
         time_ms: start,
         duration_ms: duration,
         count: n.type === 'burst' ? (n.count ?? 0) : 0,
       };
+      if (n.slide_points === undefined) return note;
+      const points = readEditSlidePoints(n, keyMode);
+      const label = `[${diff.name}] 노트 #${n.id}`;
+      if (typeof points === 'string') throw new ChartFormatError(`${label}: ${points}`);
+      if (points.length > 0) {
+        const converted = toUnitySlidePoints(n, points, toMs);
+        if (typeof converted === 'string') throw new ChartFormatError(`${label}: ${converted}`);
+        note.slide_points = converted;
+      }
+      return note;
     });
     return { name: diff.name, level: diff.level ?? 0, notes: out };
   });
   const song = chart.song;
-  if (chartKeyMode(chart) === 4) {
+  if (keyMode === 4) {
     return {
-      format: UNITY_FORMAT_4KEY,
+      format: fourKeyUnityFormat(difficulties),
       key_mode: 4,
       song: { title: song.title ?? '', artist: song.artist ?? '', audio_file: song.audio_file ?? '', duration_ms: song.duration_ms ?? 0 },
       lanes: 4,
@@ -413,16 +451,29 @@ export function buildUnityData(chart: ChartV2): UnityChart {
   };
 }
 
+function fourKeyUnityFormat(difficulties: readonly UnityDifficulty[]): string {
+  return difficulties.some((d) => hasSlidePoints(d.notes)) ? UNITY_FORMAT_4KEY_SLIDE : UNITY_FORMAT_4KEY;
+}
+
 /**
  * Unity용 내보내기 데이터. 채보 검사 내용은 편집기의 검사 목록에 표시한다.
  * difficulty 를 주면 그 난이도 하나만 담는다(없으면 모든 난이도).
  */
 export function exportUnity(chart: ChartV2, difficulty?: string): UnityChart {
-  const data = buildUnityData(chart);
-  if (difficulty !== undefined) {
-    const found = data.difficulties.filter((d) => d.name === difficulty);
-    if (!found.length) throw new ChartFormatError(`'${difficulty}' 난이도가 채보에 없습니다.`);
-    data.difficulties = found;
+  const selected = difficulty === undefined ? chart.difficulties : chart.difficulties.filter((d) => d.name === difficulty);
+  if (difficulty !== undefined && !selected.length) throw new ChartFormatError(`'${difficulty}' 난이도가 채보에 없습니다.`);
+  const data = buildUnityData(difficulty === undefined ? chart : { ...chart, difficulties: selected });
+  if (data.format === UNITY_FORMAT_4KEY_SLIDE) {
+    for (const diff of data.difficulties) {
+      if (!hasSlidePoints(diff.notes)) continue;
+      checkSlideOverlaps(diff.notes.map((note, index) => ({
+        source: index + 1, type: note.type, lane: note.lane,
+        start: note.time_ms, end: note.time_ms + note.duration_ms,
+        points: note.slide_points?.map(({ time_ms, lane, shape }) => ({ timeMs: time_ms, lane, shape })),
+      })), (slide, other) => {
+        throw new ChartFormatError(`[${diff.name}] ${slide}번째 슬라이드 롱노트의 유지 구간 또는 전환 창에 같은 레인의 ${other}번째 노트가 겹칩니다.`);
+      });
+    }
   }
   return data;
 }
@@ -452,5 +503,7 @@ export function findLegacyBursts(chart: ChartV2): LegacyBurstGroup[] {
 /** 난이도별로 나눈 Unity 데이터 목록 (원본의 '난이도별 파일 분리'). */
 export function exportUnitySplit(chart: ChartV2): UnityChart[] {
   const all = exportUnity(chart);
-  return all.difficulties.map((d) => ({ ...all, difficulties: [d] }));
+  return all.difficulties.map((d) => ({
+    ...all, format: all.key_mode === 4 ? fourKeyUnityFormat([d]) : all.format, difficulties: [d],
+  }));
 }

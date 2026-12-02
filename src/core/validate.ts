@@ -22,6 +22,8 @@ import {
   occupies,
 } from './schema.ts';
 import type { ChartNote, ChartV2, Difficulty } from './schema.ts';
+import { checkSlideOverlaps, hasSlidePoints, readEditSlidePoints, SLIDE_WINDOW_MS, toUnitySlidePoints } from './slidePoints.ts';
+import type { TimedSlidePoint } from './slidePoints.ts';
 import { BpmMap } from './timing.ts';
 import { fmt } from './util.ts';
 
@@ -67,7 +69,8 @@ export function validateIssues(chart: ChartV2, config?: ValidateConfig): Issue[]
   const offset = song.audio_offset_ms || 0;
   const duration = song.duration_ms || 0;
 
-  let delay: number = song.decoder_delay_ms || 0;
+  const rawDelay = song.decoder_delay_ms || 0;
+  let delay: number = rawDelay;
   if (typeof delay !== 'number' || Math.abs(delay) > DECODER_DELAY_LIMIT_MS) {
     issues.push({
       level: WARNING,
@@ -107,7 +110,8 @@ export function validateIssues(chart: ChartV2, config?: ValidateConfig): Issue[]
 
   for (const diff of chart.difficulties || []) {
     // Unity 에서 실제로 재생되는 시각(디코더 지연 포함)으로 검사
-    issues.push(...validateDifficulty(diff, bpmMap, offset + delay, duration, cfg, km));
+    const diffDelay = hasSlidePoints(diff.notes ?? []) && Number.isFinite(rawDelay) ? rawDelay : delay;
+    issues.push(...validateDifficulty(diff, bpmMap, offset + diffDelay, duration, cfg, km));
   }
   return issues;
 }
@@ -134,6 +138,8 @@ function validateDifficulty(diff: Difficulty, bpmMap: BpmMap | null, offset: num
   };
 
   const valid: ChartNote[] = []; // 기본 형식이 맞아 이후 검사에 쓸 수 있는 노트
+  const slideTimes = new Map<ChartNote, TimedSlidePoint[]>();
+  const toMs = bpmMap ? (tick: number): number => pyRound(bpmMap.tickToMs(tick) + offset) : null;
   const seenIds = new Set<number>();
   for (const n of diff.notes || []) {
     const nid = n.id;
@@ -173,6 +179,30 @@ function validateDifficulty(diff: Difficulty, bpmMap: BpmMap | null, offset: num
       if (!isInt(c) || !(BURST_MIN_COUNT <= c && c <= BURST_MAX_COUNT)) {
         add(ERROR, 'bad_count', `연타노트 #${nid}: 연타 횟수는 ${BURST_MIN_COUNT}~${BURST_MAX_COUNT}회여야 합니다 (현재 ${String(c)}).`, [nid]);
         ok = false;
+      }
+    }
+    const points = readEditSlidePoints(n, km);
+    if (typeof points === 'string') {
+      add(ERROR, 'slide_points', `노트 #${nid}: ${points}`, [nid]);
+      ok = false;
+    } else if (ok && points.length > 0 && toMs) {
+      const converted = toUnitySlidePoints(n, points, toMs);
+      if (typeof converted === 'string') {
+        add(ERROR, 'slide_time', `노트 #${nid}: ${converted}`, [nid]);
+        ok = false;
+      } else {
+        slideTimes.set(n, converted.map(({ time_ms, lane, shape }) => ({ timeMs: time_ms, lane, shape })));
+        let previous = toMs(n.tick);
+        converted.forEach(({ time_ms }, index) => {
+          const limit = index === 0 ? 260 : 2 * SLIDE_WINDOW_MS;
+          if (time_ms - previous <= limit) {
+            add(WARNING, 'slide_window', `롱노트 #${nid}: 경유점 ${index + 1}까지 간격이 ${limit}ms 이하라 전환 창이 겹칠 수 있습니다.`, [nid]);
+          }
+          previous = time_ms;
+        });
+        if (toMs(n.tick + n.length_tick!) - previous <= SLIDE_WINDOW_MS) {
+          add(WARNING, 'slide_window', `롱노트 #${nid}: 마지막 경유점에서 꼬리까지 ${SLIDE_WINDOW_MS}ms 이하라 전환 창이 잘릴 수 있습니다.`, [nid]);
+        }
       }
     }
     if (ok) valid.push(n);
@@ -238,6 +268,7 @@ function validateDifficulty(diff: Difficulty, bpmMap: BpmMap | null, offset: num
       const lane = n.lane as number;
       for (const other of byLane[lane]!) {
         if (other.id === n.id) continue;
+        if (n.slide_points?.length || other.slide_points?.length) continue;
         if (n.tick <= other.tick && other.tick < end && other.tick !== n.tick) {
           add(ERROR, 'overlap_same_lane', `${label} #${n.id} 구간 안에 같은 레인의 다른 노트 #${other.id} 가 겹칩니다.`, [n.id, other.id]);
         }
@@ -266,6 +297,19 @@ function validateDifficulty(diff: Difficulty, bpmMap: BpmMap | null, offset: num
         add(WARNING, 'hold_too_short', `롱노트 #${n.id} 가 너무 짧습니다 (${cfg.min_hold_beats}박 미만).`, [n.id]);
       }
     }
+  }
+
+  if (toMs && slideTimes.size > 0) {
+    checkSlideOverlaps(valid.map((note) => {
+      const start = toMs(note.tick);
+      return {
+        source: note, type: note.type, lane: note.lane, start,
+        end: Math.max(start + 1, toMs(note.tick + (note.length_tick || 0))),
+        points: slideTimes.get(note),
+      };
+    }), (slide, other) => {
+      add(ERROR, 'slide_overlap', `슬라이드 롱노트 #${slide.id}의 유지 구간 또는 전환 창에 같은 레인의 노트 #${other.id}가 겹칩니다.`, [slide.id, other.id]);
+    });
   }
 
   const ordered = [...valid].sort((a, b) => a.tick - b.tick || laneSortKey(a.lane) - laneSortKey(b.lane));
@@ -316,7 +360,7 @@ function validateDifficulty(diff: Difficulty, bpmMap: BpmMap | null, offset: num
     add(WARNING, 'too_many_simultaneous', `양쪽 레인 동시 입력이 너무 많습니다 (전체 노트의 ${Math.round((simultaneous * 2 * 100) / single.length)}%).`);
   }
   if (km === 4 && bpmMap) {
-    for (const i of thumbIssues(valid, bpmMap, offset, thumbRules(name))) add(i.level,i.code,i.message,i.note_ids);
+    for (const i of thumbIssues(valid, bpmMap, offset, thumbRules(name), slideTimes)) add(i.level,i.code,i.message,i.note_ids);
   }
   return issues;
 }

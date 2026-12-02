@@ -1,6 +1,7 @@
 // [테스트] 팝업: 현재 채보를 낙하 미리보기로 보며 키보드(설정 가능) 또는 화면 터치로 판정해 본다. 메인 화면과 독립적으로 동작한다.
 // 판정에만 입력 지연 보정을 적용한다. 채보 데이터·내보내기 시각은 바꾸지 않는다.
 import { api } from '../../app/localApi.js';
+import { hasSlidePoints, SLIDE_PREVIEW_MESSAGE } from '../../core/slidePoints.ts';
 import { AudioEngine } from './audio.js';
 import { isLong, noteEnd } from './edit_rules.js';
 import { judgeBurst, judgeHold, judgeTap } from './judge_rules.js';
@@ -53,6 +54,10 @@ async function init() {
   initThemeMode(); // 메인과 같은 화면 모드로 열리고, 메인에서 바꾸면 함께 바뀐다(storage 이벤트)
   const data = window.opener && window.opener.__getTestData ? window.opener.__getTestData() : null;
   if (!data) return fail('메인 화면에서 [테스트] 버튼으로 열어 주세요.');
+  if (hasSlidePoints(data.chart.difficulties[data.diffIndex]?.notes ?? [])) {
+    $('startBtn').textContent = '시작할 수 없음';
+    return fail(SLIDE_PREVIEW_MESSAGE);
+  }
   $('judgeText').textContent = '곡을 불러오는 중입니다… (끝나면 [시작]이 켜집니다)';
   try {
     cfg = (await api.config()).judge; // 판정 폭은 서버 설정(config/judge.json)을 사용
