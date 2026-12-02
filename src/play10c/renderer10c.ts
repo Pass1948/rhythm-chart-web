@@ -5,6 +5,7 @@ import type { Grade } from '../play/core/config/gameConfig';
 import type { ChartNote } from '../play/core/chart/types';
 import type { GameBurstAnchors, GameEffects, GameRenderer, GameStatus } from '../play/gameRenderer';
 import { NOTE_STATE, fillNoteSpan, type NoteSpan, type VisibleNotes } from '../play/noteLayout';
+import { projectSlideSample, slidePath } from '../play/slidePath';
 import barShape from './barShape.json' with { type: 'json' };
 import { V10C, V10C_VIEW } from './config10c';
 import { loadImages10c, type Images10c } from './images10c';
@@ -558,46 +559,41 @@ export class Renderer10C implements GameRenderer {
       const lane = note.lane as number;
       const colored = simple.differentColor && this.pair[idx]! >= 0;
       const col = broken ? '#6a2a4c' : colored ? simple.color : PINK;
+      if (note.slidePoints?.length) {
+        const now = songMs - visualOffsetMs;
+        const near = bottom === this.span.head ? note.timeMs : now + (1 - bottom) * fallTimeMs;
+        const far = top === this.span.tail ? note.timeMs + note.durationMs : now + fallTimeMs;
+        const samples = slidePath(note, near, far);
+        ctx.save();
+        ctx.lineCap = 'round';
+        let previous: NotePose | undefined;
+        const dots: Array<{ pose: NotePose; radius: number }> = [];
+        for (const sample of samples) {
+          const pose = projectSlideSample(sample, (atLane, at) => notePose(atLane, 1 - (at - now) / fallTimeMs, n, aspect));
+          if (previous !== undefined) this.strokeHoldSegment(previous, pose, r0, col, broken);
+          if (sample.cap || sample.joint) dots.push({ pose, radius: r0 * (sample.joint ? 0.55 : 0.5) });
+          previous = pose;
+        }
+        for (const { pose, radius } of dots) this.drawHoldDot(pose, radius, col, broken);
+        ctx.restore();
+        continue;
+      }
       const N = 16;
       ctx.save();
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      let prevPose: NotePose | null = null;
-      let prevX = 0;
-      let prevY = 0;
-      let prevS = 0;
+      const prevPose = { x: 0, y: 0, scale: 0 };
       for (let q = 0; q <= N; q += 1) {
         const pp = top + ((bottom - top) * q) / N;
         notePose(lane, pp, n, aspect, this.pose);
-        if (prevPose !== null) {
-          const w = r0 * 0.95 * ((prevS + this.pose.scale) / 2);
-          ctx.globalAlpha = (broken ? 0.4 : 0.55) * this.pose.alpha;
-          ctx.strokeStyle = col;
-          ctx.lineWidth = w;
-          ctx.beginPath();
-          ctx.moveTo(prevX, prevY);
-          ctx.lineTo(this.pose.x, this.pose.y);
-          ctx.stroke();
-          ctx.globalAlpha = (broken ? 0.4 : 0.9) * this.pose.alpha;
-          ctx.strokeStyle = '#fff';
-          ctx.lineWidth = Math.max(1.5, w * 0.12);
-          ctx.beginPath();
-          ctx.moveTo(prevX, prevY);
-          ctx.lineTo(this.pose.x, this.pose.y);
-          ctx.stroke();
-        }
-        prevPose = this.pose;
-        prevX = this.pose.x;
-        prevY = this.pose.y;
-        prevS = this.pose.scale;
+        if (q > 0) this.strokeHoldSegment(prevPose, this.pose, r0, col, broken);
+        prevPose.x = this.pose.x;
+        prevPose.y = this.pose.y;
+        prevPose.scale = this.pose.scale;
       }
       // 꼬리 끝 동그라미, 누르는 동안 판정원에 빛
       notePose(lane, top, n, aspect, this.pose2);
-      ctx.globalAlpha = broken ? 0.5 : 1;
-      ctx.fillStyle = col;
-      ctx.beginPath();
-      ctx.arc(this.pose2.x, this.pose2.y, r0 * this.pose2.scale * 0.5, 0, 7);
-      ctx.fill();
+      this.drawHoldDot(this.pose2, r0 * 0.5, col, broken);
       ctx.restore();
     }
     // 2) 단타 위치 계산 + 동시 노트 연결선
@@ -654,6 +650,31 @@ export class Renderer10C implements GameRenderer {
       ctx.fill();
       ctx.restore();
     }
+  }
+
+  private strokeHoldSegment(from: Omit<NotePose, 'alpha'>, to: NotePose, radius: number, color: string, broken: boolean): void {
+    const ctx = this.ctx;
+    const width = radius * 0.95 * ((from.scale + to.scale) / 2);
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y);
+    ctx.lineTo(to.x, to.y);
+    ctx.globalAlpha = (broken ? 0.4 : 0.55) * to.alpha;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.stroke();
+    ctx.globalAlpha = (broken ? 0.4 : 0.9) * to.alpha;
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = Math.max(1.5, width * 0.12);
+    ctx.stroke();
+  }
+
+  private drawHoldDot(pose: NotePose, radius: number, color: string, broken: boolean): void {
+    const ctx = this.ctx;
+    ctx.globalAlpha = broken ? 0.5 : 1;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(pose.x, pose.y, radius * pose.scale, 0, 7);
+    ctx.fill();
   }
 
   /**

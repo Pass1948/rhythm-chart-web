@@ -50,13 +50,15 @@ describe('롱노트 슬라이드 JSON', () => {
     }
   });
 
-  it('v3 로더는 경유점을 읽고 웹 미리보기는 슬라이드 난이도를 차단한다', () => {
+  it('v3 로더와 웹 미리보기는 슬라이드 경유점을 보존한다', () => {
     const unity = exportUnity(sample());
     const loaded = parseChart(toLoaderJson(unity, 'NORMAL').json);
     expect(loaded.ok && loaded.chart.difficulties.get('NORMAL')?.[0]?.slidePoints).toEqual([
       { timeMs: 1013, lane: 2, shape: 'slant' }, { timeMs: 1613, lane: 1, shape: 'rect' },
     ]);
-    expect(() => toPlayChart(unity, 'NORMAL')).toThrow('슬라이드');
+    expect(toPlayChart(unity, 'NORMAL').notes[0]?.slidePoints).toEqual([
+      { timeMs: 1013, lane: 2, shape: 'slant' }, { timeMs: 1613, lane: 1, shape: 'rect' },
+    ]);
     expect(toPlayChart(unity, 'HARD').notes).toHaveLength(1);
     expect(parseChart({ ...unity, format: 'four-key-unity.v2' }).ok).toBe(false);
   });
@@ -69,6 +71,9 @@ describe('롱노트 슬라이드 JSON', () => {
       level: 'error', code: 'slide_overlap', note_ids: [1, 2],
     }));
     expect(() => exportUnity(chart)).toThrow('같은 레인');
+    const unity = exportUnity(sample());
+    unity.difficulties[0]!.notes.push({ type: 'tap', lane: 2, time_ms: 753, duration_ms: 0, count: 0 });
+    expect(() => toPlayChart(unity, 'NORMAL')).toThrow('전환 창');
   });
 
   it('전환 후 출발 레인과 사선의 중간 레인은 점유하지 않는다', () => {

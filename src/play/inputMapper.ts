@@ -71,6 +71,17 @@ export function relativeX(clientX: number, areaLeft: number, areaWidth: number):
 export class PointerLaneTracker {
   private readonly lanes = new Map<number, LaneIndex>();
 
+  lane(pointerId: number): LaneIndex | undefined {
+    return this.lanes.get(pointerId);
+  }
+
+  move(pointerId: number, lane: LaneIndex): LaneIndex | undefined {
+    const previous = this.lane(pointerId);
+    if (previous === undefined || previous === lane) return undefined;
+    this.lanes.set(pointerId, lane);
+    return previous;
+  }
+
   /** 손가락이 내려왔다. 처음 보는 손가락이면 true (같은 번호가 이미 눌려 있으면 무시하고 false) */
   down(pointerId: number, lane: LaneIndex): boolean {
     if (this.lanes.has(pointerId)) return false;

@@ -1,6 +1,5 @@
 import type { ChartNote, SlidePoint } from './schema.ts';
 
-export const SLIDE_PREVIEW_MESSAGE = '슬라이드 롱노트가 있는 난이도는 웹 미리보기에서 아직 재생할 수 없습니다.';
 export const SLIDE_WINDOW_MS = 120;
 // Unity의 단타 입력 후보 범위(Perfect~Bad).
 const TAP_WINDOW_MS = 140;

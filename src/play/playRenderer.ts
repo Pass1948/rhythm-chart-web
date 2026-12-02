@@ -9,6 +9,8 @@ import { NOTE_STATE, fillBarRange, fillNoteSpan, isTapVisible, type BarRange, ty
 import { PLAY_CONFIG, PLAY_VIEW } from './playConfig';
 import { CAPSULE_ROWS, CAP_SEGMENTS, createCapsuleRows, fillCapsuleRows, fillQuadRows, type CapsuleInput } from './capsuleGeometry';
 import { createRailShape, edgeX, halfWidthAt, judgeCircleCenter, laneCenterX, scaleAt, yAt, type RailShape } from './railGeometry';
+import { projectSlideSample, slidePath } from './slidePath';
+import { SlideRibbon } from './slideRibbon';
 
 const { colors, note: noteStyle, judgeCircle: circleStyle } = PLAY_CONFIG;
 const CIRCLE_SEGMENTS = 40;
@@ -89,6 +91,8 @@ interface NoteSlot {
   tapCenter: THREE.Mesh;
   barOutline: DynamicBar;
   bar: DynamicBar;
+  slideOutline?: SlideRibbon;
+  slide?: SlideRibbon;
 }
 
 /** 판정원 한 개 (바닥의 동그라미). 레인마다 하나씩, 눌림 상태에 따라 채움·빛만 바뀐다 */
@@ -401,6 +405,8 @@ export class PlayRenderer {
     slot.tapCenter.visible = false;
     slot.barOutline.mesh.visible = false;
     slot.bar.mesh.visible = false;
+    if (slot.slide !== undefined) slot.slide.mesh.visible = false;
+    if (slot.slideOutline !== undefined) slot.slideOutline.mesh.visible = false;
   }
 
   /** 단타 그림을 놓는다. */
@@ -457,6 +463,32 @@ export class PlayRenderer {
     slot.bar.mesh.material = broken ? this.grayMat : this.mintMat;
     const body: CapsuleInput = { topX, topY, topR, capTop, bottomX, bottomY, bottomR, capBottom };
     slot.bar.setCapsule(body);
+  }
+
+  private placeSlide(slot: NoteSlot, note: ChartNote, state: number, nowMs: number, fallTimeMs: number): void {
+    if (slot.slide === undefined || slot.slideOutline === undefined) {
+      slot.slide = new SlideRibbon(this.mintMat, ORDER.bar);
+      slot.slideOutline = new SlideRibbon(this.blackMat, ORDER.barOutline);
+      this.scene.add(slot.slide.mesh, slot.slideOutline.mesh);
+      this.disposables.push(slot.slide.geometry, slot.slideOutline.geometry);
+    }
+    const near = this.range.bottom === this.span.head ? note.timeMs : nowMs + (1 - this.range.bottom) * fallTimeMs;
+    const far = this.range.top === this.span.tail ? note.timeMs + note.durationMs : nowMs + fallTimeMs;
+    const samples = slidePath(note, near, far);
+    const points = samples.map((sample) => {
+      const pose = projectSlideSample(sample, (lane, at) => {
+        const progress = 1 - (at - nowMs) / fallTimeMs;
+        return {
+          x: laneCenterX(this.shape, lane, progress, this.laneCount),
+          y: PLAY_VIEW.height - yAt(this.shape, progress),
+          scale: scaleAt(this.shape, progress), alpha: 1,
+        };
+      });
+      return { ...pose, round: Boolean(sample.joint || sample.cap) };
+    });
+    const broken = state === NOTE_STATE.broken;
+    slot.slideOutline.draw(points, broken ? this.grayOutlineMat : this.blackMat, noteStyle.tapRadius + noteStyle.barOutline);
+    slot.slide.draw(points, broken ? this.grayMat : this.mintMat, noteStyle.tapRadius);
   }
 
   /** 롱노트·연타 막대를 놓는다. 연타이면 막대 위 글자 위치를 기록한다. */
@@ -539,7 +571,8 @@ export class PlayRenderer {
       } else {
         if (!fillBarRange(this.range, note.type, state as 0 | 1 | 2 | 3, this.span, bottomProgress)) continue;
         this.hideSlot(slot);
-        this.placeBar(slot, note, state, noteIndex, fallTimeMs);
+        if (note.slidePoints?.length) this.placeSlide(slot, note, state, songMs - visualOffsetMs, fallTimeMs);
+        else this.placeBar(slot, note, state, noteIndex, fallTimeMs);
       }
       used += 1;
     }

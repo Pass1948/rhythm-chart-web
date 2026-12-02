@@ -103,7 +103,7 @@ function noteEnd(note: ChartNote): number {
 }
 
 /** 정렬된 노트 목록에서 겹침·중복 문제를 찾는다. */
-function checkOverlaps(notes: ChartNote[], errors: string[], prefix: string, keyMode: KeyMode = 2): void {
+function checkOverlaps(notes: ChartNote[], errors: string[], prefix: string, keyMode: KeyMode, slideErrors = errors): void {
   // 같은 레인의 단타·롱노트: 같은 시간 중복, 롱노트 구간 겹침
   for (let lane = 0; lane < keyMode; lane += 1) {
     let lastEnd = -1;
@@ -127,7 +127,7 @@ function checkOverlaps(notes: ChartNote[], errors: string[], prefix: string, key
       source: index + 1, type: note.type, lane: note.lane,
       start: note.timeMs, end: noteEnd(note), points: note.slidePoints,
     })), (slide, other) => {
-      errors.push(`${prefix}채보 ${slide}번째 슬라이드 롱노트의 유지 구간 또는 전환 창에 같은 레인의 ${other}번째 노트가 겹칩니다.`);
+      slideErrors.push(`${prefix}채보 ${slide}번째 슬라이드 롱노트의 유지 구간 또는 전환 창에 같은 레인의 ${other}번째 노트가 겹칩니다.`);
     });
   }
   // 연타 구간 안에는 다른 노트가 있으면 안 된다
@@ -139,7 +139,8 @@ function checkOverlaps(notes: ChartNote[], errors: string[], prefix: string, key
       const overlaps =
         other.timeMs < noteEnd(burst) && (noteEnd(other) > burst.timeMs || other.timeMs === burst.timeMs);
       if (overlaps && (otherIndex > burstIndex || other.type !== 'burst')) {
-        errors.push(`${prefix}채보 ${burstIndex + 1}번째 연타 구간 안에 ${otherIndex + 1}번째 노트가 들어 있습니다.`);
+        const target = other.slidePoints?.length ? slideErrors : errors;
+        target.push(`${prefix}채보 ${burstIndex + 1}번째 연타 구간 안에 ${otherIndex + 1}번째 노트가 들어 있습니다.`);
       }
     });
   });
@@ -195,7 +196,8 @@ export function parseChart(json: unknown, options: { preview?: boolean } = {}): 
     const indexedNotes: Array<{ note: ChartNote; index: number }> = [];
     const noteErrors: string[] = [];
     rawDifficulty.notes.forEach((rawNote: unknown, noteIndex: number) => {
-      const note = parseNote(rawNote, noteIndex + 1, noteErrors, prefix, keyMode, supportsSlides);
+      const target = isObject(rawNote) && rawNote.slide_points !== undefined ? errors : noteErrors;
+      const note = parseNote(rawNote, noteIndex + 1, target, prefix, keyMode, supportsSlides);
       if (note !== null) indexedNotes.push({ note, index: noteIndex });
     });
     if (noteErrors.length > 0) {
@@ -215,7 +217,7 @@ export function parseChart(json: unknown, options: { preview?: boolean } = {}): 
     const notes = indexedNotes.map((entry) => entry.note);
     const before = errors.length;
     const overlaps = options.preview ? [] : errors;
-    checkOverlaps(notes, overlaps, prefix, keyMode);
+    checkOverlaps(notes, overlaps, prefix, keyMode, errors);
     if (options.preview && overlaps.length > 0) {
       warnings.push(`${prefix}노트 겹침 ${overlaps.length}건이 있습니다. 자세한 내용은 편집기의 검사 목록을 확인해 주세요.`);
     }

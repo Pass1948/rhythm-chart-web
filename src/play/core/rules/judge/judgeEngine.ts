@@ -3,6 +3,7 @@
 // 입력 지연 보정은 호출하는 쪽에서 이미 적용해서 넘긴다.
 import type { ChartNote, LaneIndex, NoteType } from '../../chart/types';
 import type { GameConfig, Grade } from '../../config/gameConfig';
+import { SLIDE_JUDGE, canTransferSlide, slideDeadline } from './slideJudge';
 
 export type JudgeConfig = GameConfig['judge'];
 
@@ -13,7 +14,9 @@ export interface JudgeEvent {
    * 'holdStarted' : 롱노트를 처음 쳐서 잡기 시작함 = 롱노트의 "시작 판정" 부분 (04-H: 규칙에 반영됨)
    * 'holdTick'    : 롱노트를 누르고 있는 동안 16분음표 간격으로 나는 틱 hit (04-H, 등급은 시작 판정을 따름)
    */
-  kind: 'resolved' | 'holdStarted' | 'holdTick';
+  kind: 'resolved' | 'holdStarted' | 'holdTick' | 'holdTransferred';
+  lane?: LaneIndex;
+  fromLane?: LaneIndex;
   noteIndex: number;
   noteType: NoteType;
   grade: Grade;
@@ -33,6 +36,9 @@ type NoteState = 'waiting' | 'holding' | 'resolved';
 interface NoteRuntime {
   note: ChartNote;
   state: NoteState;
+  lane: LaneIndex;
+  nextSlidePoint: number;
+  slideReleasedAtMs: number | null;
   /** 롱노트: 첫 입력으로 정해진 등급 */
   firstGrade: Grade;
   firstDeltaMs: number | null;
@@ -80,8 +86,11 @@ export class JudgeEngine {
   /** 아직 확정되지 않은 가장 앞 노트의 번호 (검색 범위를 줄이기 위함) */
   private cursor = 0;
   private lastTimeMs = -Infinity;
+  private lastSlideTimeMs = -Infinity;
 
   private readonly config: JudgeConfig;
+  private readonly candidateWindowMs: number;
+  private readonly hasSlides: boolean;
   private readonly tickIntervalMs: number;
 
   /**
@@ -94,11 +103,16 @@ export class JudgeEngine {
   ) {
     this.config = config;
     this.tickIntervalMs = tickIntervalMs;
+    this.hasSlides = notes.some((note) => note.slidePoints?.length);
+    this.candidateWindowMs = this.hasSlides ? Math.max(config.badMs, SLIDE_JUDGE.badMs) : config.badMs;
     this.runtimes = notes.map((note) => {
       const tickCount = note.type === 'hold' ? holdTickCount(note.durationMs, tickIntervalMs) : 0;
       return {
         note,
         state: 'waiting',
+        lane: note.lane === 'both' ? 0 : note.lane,
+        nextSlidePoint: 0,
+        slideReleasedAtMs: null,
         firstGrade: 'miss',
         firstDeltaMs: null,
         burstCount: 0,
@@ -129,14 +143,21 @@ export class JudgeEngine {
   }
 
   /** 곡 시간이 흘러 확정되어야 할 노트(놓친 단타, 끝난 롱노트·연타)를 확정한다. */
-  advance(timeMs: number): JudgeEvent[] {
+  advance(timeMs: number, slideTimeMs = timeMs): JudgeEvent[] {
+    return this.advanceTo(timeMs, slideTimeMs, false);
+  }
+
+  private advanceTo(timeMs: number, slideTimeMs: number, beforeInput: boolean): JudgeEvent[] {
     const events: JudgeEvent[] = [];
-    if (timeMs > this.lastTimeMs) this.lastTimeMs = timeMs;
+    this.lastTimeMs = Math.max(this.lastTimeMs, timeMs);
+    this.lastSlideTimeMs = Math.max(this.lastSlideTimeMs, slideTimeMs);
+    const limit = Math.max(timeMs, slideTimeMs);
     for (let i = this.cursor; i < this.runtimes.length; i += 1) {
       const runtime = this.runtimes[i]!;
-      if (runtime.note.timeMs > timeMs) break;
-      if (runtime.state === 'resolved') continue;
-      this.advanceNote(i, runtime, timeMs, events);
+      if (runtime.note.timeMs > limit) break;
+      const at = runtime.note.slidePoints?.length ? slideTimeMs : timeMs;
+      if (runtime.state === 'resolved' || runtime.note.timeMs > at) continue;
+      this.advanceNote(i, runtime, at, events, beforeInput);
     }
     this.moveCursor();
     // 긴 롱노트가 먼저 시작해도 확정 시각 순서로 전달한다
@@ -144,11 +165,18 @@ export class JudgeEngine {
     return events;
   }
 
+  private advanceBeforeInput(timeMs: number): JudgeEvent[] {
+    const normal = timeMs > this.lastTimeMs ? timeMs : -Infinity;
+    const slide = this.hasSlides && timeMs > this.lastSlideTimeMs ? timeMs : -Infinity;
+    return normal === -Infinity && slide === -Infinity ? [] : this.advanceTo(normal, slide, true);
+  }
+
   /** 레인을 눌렀을 때. 연타 구간이면 연타 횟수에 더하고, 아니면 가장 가까운 노트 하나를 판정한다. */
-  pressLane(lane: LaneIndex, timeMs: number): JudgeEvent[] {
-    const events = timeMs > this.lastTimeMs ? this.advance(timeMs) : [];
+  pressLane(lane: LaneIndex, timeMs: number, transferOnly = false): JudgeEvent[] {
+    const events = this.advanceBeforeInput(timeMs);
     if (this.pressed[lane]) return events; // 키 반복 입력 무시
     this.pressed[lane] = true;
+    if ((this.hasSlides && this.tryTransferSlide(lane, timeMs, events)) || transferOnly) return events;
 
     // 연타 구간 안이면 모든 레인 입력을 합산한다.
     // [웹 버전 수정] 구간 끝 시각(시작 + 길이)에 딱 맞닿은 다음 노트의 입력은 연타로 세지 않는다(끝 시각은 구간에 넣지 않음).
@@ -167,10 +195,12 @@ export class JudgeEngine {
     let bestAbsDelta = Infinity;
     for (let i = this.cursor; i < this.runtimes.length; i += 1) {
       const runtime = this.runtimes[i]!;
-      if (runtime.note.timeMs - this.config.badMs > timeMs) break;
+      if (runtime.note.timeMs - this.candidateWindowMs > timeMs) break;
       if (runtime.state !== 'waiting' || runtime.note.type === 'burst' || runtime.note.lane !== lane) continue;
+      const config = runtime.note.slidePoints?.length ? SLIDE_JUDGE : this.config;
+      if (this.hasSlides && runtime.note.type === 'hold' && this.activeHold[lane]! >= 0) continue;
       const absDelta = Math.abs(timeMs - runtime.note.timeMs);
-      if (absDelta <= this.config.badMs && absDelta < bestAbsDelta) {
+      if (absDelta <= config.badMs && absDelta < bestAbsDelta) {
         bestIndex = i;
         bestAbsDelta = absDelta;
       }
@@ -179,7 +209,7 @@ export class JudgeEngine {
 
     const runtime = this.runtimes[bestIndex]!;
     const deltaMs = timeMs - runtime.note.timeMs;
-    const grade = gradeFromDelta(bestAbsDelta, this.config);
+    const grade = gradeFromDelta(bestAbsDelta, runtime.note.slidePoints?.length ? SLIDE_JUDGE : this.config);
     if (runtime.note.type === 'tap') {
       runtime.state = 'resolved';
       events.push(this.makeEvent('resolved', bestIndex, runtime, grade, timeMs, deltaMs, 1));
@@ -190,7 +220,10 @@ export class JudgeEngine {
       this.activeHold[lane] = bestIndex;
       events.push(this.makeEvent('holdStarted', bestIndex, runtime, grade, timeMs, deltaMs, runtime.partWeight));
       // 늦게 눌러서 이미 지나간 틱은 누른 순간에 같은 등급으로 인정한다 (손해 없이 가치만 나눠 받음)
-      this.emitTicks(bestIndex, runtime, timeMs, timeMs, events);
+      const point = runtime.note.slidePoints?.[0];
+      const deadline = point === undefined ? Infinity : slideDeadline(point, runtime.note.timeMs + runtime.note.durationMs, null);
+      this.emitTicks(bestIndex, runtime, Math.min(timeMs, deadline), timeMs, events);
+      if (timeMs > deadline) this.resolveSlide(bestIndex, runtime, 'miss', timeMs, events);
     }
     this.moveCursor();
     return events;
@@ -201,7 +234,7 @@ export class JudgeEngine {
    * 길이의 completeRatio(95%) 지점 이후에 뗐으면 정상 완료(남은 틱은 같은 등급으로 자동 hit), 그 전이면 MISS 한 번.
    */
   releaseLane(lane: LaneIndex, timeMs: number): JudgeEvent[] {
-    const events = timeMs > this.lastTimeMs ? this.advance(timeMs) : [];
+    const events = this.advanceBeforeInput(timeMs);
     this.pressed[lane] = false;
     const index = this.activeHold[lane];
     if (index < 0) return events;
@@ -209,6 +242,11 @@ export class JudgeEngine {
     if (runtime.state !== 'holding') return events;
 
     const note = runtime.note;
+    if (note.slidePoints?.length) {
+      this.releaseSlide(index, runtime, timeMs, events);
+      this.moveCursor();
+      return events;
+    }
     const endMs = note.timeMs + note.durationMs;
     const completeMs = note.timeMs + note.durationMs * this.config.holdCompleteRatio;
     runtime.state = 'resolved';
@@ -231,8 +269,68 @@ export class JudgeEngine {
     return events;
   }
 
+  slideTargetForLane(lane: LaneIndex): LaneIndex | undefined {
+    const index = this.activeHold[lane]!;
+    if (index < 0) return undefined;
+    const runtime = this.runtimes[index]!;
+    return runtime.note.slidePoints?.[runtime.nextSlidePoint]?.lane;
+  }
+
+  private tryTransferSlide(lane: LaneIndex, timeMs: number, events: JudgeEvent[]): boolean {
+    if (this.activeHold[lane]! >= 0) return false;
+    let selected = Infinity;
+    for (const index of this.activeHold) {
+      if (index < 0 || index >= selected) continue;
+      const runtime = this.runtimes[index]!;
+      const point = runtime.note.slidePoints?.[runtime.nextSlidePoint];
+      if (point?.lane !== lane) continue;
+      const endMs = runtime.note.timeMs + runtime.note.durationMs;
+      if (canTransferSlide(point, endMs, timeMs, this.pressed[runtime.lane]!, runtime.slideReleasedAtMs)) selected = index;
+    }
+    if (selected === Infinity) return false;
+    const runtime = this.runtimes[selected]!;
+    const fromLane = runtime.lane;
+    this.activeHold[fromLane] = -1;
+    this.activeHold[lane] = selected;
+    runtime.lane = lane;
+    runtime.nextSlidePoint += 1;
+    events.push({ ...this.makeEvent('holdTransferred', selected, runtime, runtime.firstGrade, timeMs, null, 0), fromLane });
+    this.emitTicks(selected, runtime, timeMs, runtime.slideReleasedAtMs === null ? null : timeMs, events);
+    runtime.slideReleasedAtMs = null;
+    return true;
+  }
+
+  private releaseSlide(index: number, runtime: NoteRuntime, timeMs: number, events: JudgeEvent[]): void {
+    const note = runtime.note;
+    const points = note.slidePoints!;
+    const point = points[runtime.nextSlidePoint];
+    const endMs = note.timeMs + note.durationMs;
+    if (point !== undefined) {
+      if (runtime.slideReleasedAtMs !== null) return;
+      if (canTransferSlide(point, endMs, timeMs, true, null)) runtime.slideReleasedAtMs = timeMs;
+      else this.resolveSlide(index, runtime, 'miss', timeMs, events);
+      return;
+    }
+
+    const completeMs = Math.max(points[points.length - 1]!.timeMs, note.timeMs + note.durationMs * SLIDE_JUDGE.holdCompleteRatio);
+    const doneMs = Math.min(timeMs, endMs);
+    if (timeMs >= completeMs) {
+      this.emitTicks(index, runtime, Infinity, doneMs, events);
+      this.resolveSlide(index, runtime, runtime.firstGrade, doneMs, events);
+    } else {
+      this.emitTicks(index, runtime, timeMs, null, events);
+      this.resolveSlide(index, runtime, 'miss', timeMs, events);
+    }
+  }
+
+  private resolveSlide(index: number, runtime: NoteRuntime, grade: Grade, timeMs: number, events: JudgeEvent[]): void {
+    runtime.state = 'resolved';
+    this.activeHold[runtime.lane] = -1;
+    events.push(this.makeEvent('resolved', index, runtime, grade, timeMs, runtime.firstDeltaMs, grade === 'miss' ? 1 : 0));
+  }
+
   /** 노트 하나가 시간 경과로 확정되어야 하는지 보고 확정한다. */
-  private advanceNote(index: number, runtime: NoteRuntime, timeMs: number, events: JudgeEvent[]): void {
+  private advanceNote(index: number, runtime: NoteRuntime, timeMs: number, events: JudgeEvent[], beforeInput: boolean): void {
     const note = runtime.note;
     const endMs = note.timeMs + note.durationMs;
     if (note.type === 'burst') {
@@ -244,6 +342,17 @@ export class JudgeEngine {
       return;
     }
     if (runtime.state === 'holding') {
+      if (note.slidePoints?.length) {
+        const point = note.slidePoints[runtime.nextSlidePoint];
+        const deadline = point === undefined ? endMs : slideDeadline(point, endMs, runtime.slideReleasedAtMs);
+        if (runtime.slideReleasedAtMs === null) {
+          this.emitTicks(index, runtime, Math.min(timeMs, deadline), null, events, beforeInput && timeMs <= deadline);
+        }
+        if (timeMs > deadline || (!beforeInput && timeMs === deadline)) {
+          this.resolveSlide(index, runtime, point === undefined ? runtime.firstGrade : 'miss', deadline, events);
+        }
+        return;
+      }
       // 누르고 있는 동안 지난 틱을 낸다. 끝 시각이 지나도 계속 누르고 있으면 끝 시각에 자동 완료한다 (감점 없음)
       this.emitTicks(index, runtime, timeMs, null, events);
       if (timeMs >= endMs) {
@@ -254,7 +363,7 @@ export class JudgeEngine {
       return;
     }
     // waiting 인 단타·롱노트: 놓침 시간이 지나면 자동 miss
-    const deadline = note.timeMs + this.config.autoMissAfterMs;
+    const deadline = note.timeMs + (note.slidePoints?.length ? SLIDE_JUDGE : this.config).autoMissAfterMs;
     if (timeMs > deadline) {
       runtime.state = 'resolved';
       events.push(this.makeEvent('resolved', index, runtime, 'miss', deadline, null, 1));
@@ -265,10 +374,10 @@ export class JudgeEngine {
    * 롱노트의 틱을 낸다: 곡 시각 uptoMs 까지 도달한 틱(다음 번호부터)을 모두 'holdTick' 사건으로 만든다.
    * 등급은 시작 판정을 그대로 따른다. eventTimeMs 가 null 이면 각 틱의 원래 시각을, 아니면 그 값을 사건 시각으로 쓴다.
    */
-  private emitTicks(index: number, runtime: NoteRuntime, uptoMs: number, eventTimeMs: number | null, events: JudgeEvent[]): void {
+  private emitTicks(index: number, runtime: NoteRuntime, uptoMs: number, eventTimeMs: number | null, events: JudgeEvent[], exclusive = false): void {
     while (runtime.nextTick <= runtime.tickCount) {
       const tickMs = holdTickTimeMs(runtime.note, runtime.nextTick, this.tickIntervalMs);
-      if (tickMs > uptoMs) break;
+      if (tickMs > uptoMs || (exclusive && tickMs === uptoMs)) break;
       runtime.nextTick += 1;
       events.push(this.makeEvent('holdTick', index, runtime, runtime.firstGrade, eventTimeMs ?? tickMs, null, runtime.partWeight));
     }
@@ -290,6 +399,7 @@ export class JudgeEngine {
     deltaMs: number | null,
     weight: number,
   ): JudgeEvent {
-    return { kind, noteIndex, noteType: runtime.note.type, grade, timeMs, deltaMs, weight };
+    const event = { kind, noteIndex, noteType: runtime.note.type, grade, timeMs, deltaMs, weight };
+    return runtime.note.slidePoints?.length ? { ...event, lane: runtime.lane } : event;
   }
 }

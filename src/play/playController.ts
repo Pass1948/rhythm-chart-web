@@ -109,6 +109,7 @@ export class PlayController {
   private readonly flow = new PlayFlow();
   private readonly lanes = new LaneHoldCounter();
   private readonly pointerLanes = new PointerLaneTracker();
+  private readonly slideKeys = new Set<string>();
   private readonly feverEdge = new FeverEdge();
   private readonly registrations: Registration[] = [];
   private readonly wake = new WakeLockHolder();
@@ -118,6 +119,7 @@ export class PlayController {
 
   /** 이번 판에서 칠 노트(시작 위치 뒤)와 편집기 노트 번호 */
   private notes: ChartNote[] = [];
+  private hasSlides = false;
   private noteIds: Array<number | null> = [];
   private rate = 1;
   private startMs = 0;
@@ -210,6 +212,7 @@ export class PlayController {
     });
     const layer = this.hud.inputLayer;
     this.listen(layer, 'pointerdown', (event) => this.onPointerDown(event as PointerEvent));
+    this.listen(layer, 'pointermove', (event) => this.onPointerMove(event as PointerEvent));
     this.listen(layer, 'pointerup', (event) => this.onPointerUp(event as PointerEvent));
     this.listen(layer, 'pointercancel', (event) => this.onPointerUp(event as PointerEvent));
     // 손가락이 화면 가장자리 제스처 등으로 끊겨도 눌림이 남지 않게 정리한다
@@ -302,6 +305,7 @@ export class PlayController {
       this.applyPractice();
       const from = this.init.allNotes.map((note, index) => ({ note, id: this.init.allNoteIds[index] ?? null })).filter((item) => item.note.timeMs >= this.startMs);
       this.notes = from.map((item) => item.note);
+      this.hasSlides = this.notes.some((note) => note.slidePoints?.length);
       this.noteIds = from.map((item) => item.id);
       if (this.notes.length === 0) {
         this.hud.showError('시작 위치 뒤에는 노트가 없어요. 더 앞에서 시작해 주세요.', () => this.exit(null, null));
@@ -427,6 +431,7 @@ export class PlayController {
     this.states.fill(NOTE_STATE.waiting);
     this.lanes.clear();
     this.pointerLanes.clear();
+    this.slideKeys.clear();
     this.allLanesUp();
     this.hud.clearJudge();
     this.hud.setCountdown(0);
@@ -522,7 +527,9 @@ export class PlayController {
       this.finishRun(now, songMs);
       return;
     }
-    this.handleEvents(session.advance(songMs - PLAY_CONFIG.advanceMarginMs), now);
+    const normalTime = songMs - PLAY_CONFIG.advanceMarginMs;
+    const slideTime = normalTime - Math.max(0, this.config.timing.inputDelayMs * this.rate);
+    this.handleEvents(session.advance(normalTime, slideTime), now);
     const snapshot = this.drawFrame(songMs, now, dt);
     if (snapshot !== null && snapshot.failed) this.failRun(now, songMs);
   }
@@ -640,7 +647,12 @@ export class PlayController {
       this.stats?.add(event);
       const index = event.noteIndex;
       const note = this.notes[index];
-      const lane: LaneIndex = note !== undefined && note.lane !== 'both' ? note.lane : this.lastLane;
+      const lane: LaneIndex = event.lane ?? (note !== undefined && note.lane !== 'both' ? note.lane : this.lastLane);
+      if (event.kind === 'holdTransferred') {
+        this.renderer?.effects.holdEnd(event.fromLane!);
+        this.renderer?.effects.holdStart(lane);
+        continue;
+      }
       if (event.weight > 0) this.comboFromTick = event.kind === 'holdTick';
       if (event.kind === 'holdTick') {
         // 틱: 판정 글자 없이 작은 링, 가벼운 틱 소리. 촘촘할 때를 위해 화면 시각 기준 최소 간격을 둔다
@@ -717,6 +729,7 @@ export class PlayController {
     this.player?.stop();
     this.lanes.clear();
     this.pointerLanes.clear();
+    this.slideKeys.clear();
     this.allLanesUp();
     this.renderer?.effects.clear();
     this.drawFrame(songMs, now, 0);
@@ -824,6 +837,7 @@ export class PlayController {
     }
     this.lanes.clear();
     this.pointerLanes.clear();
+    this.slideKeys.clear();
   }
 
   /** 지금 곡 시간에 진행 중인(아직 확정 안 된) 연타 노트 번호. 없으면 -1 */
@@ -837,19 +851,19 @@ export class PlayController {
   }
 
   /** 레인 눌림 처리 (키보드·마우스·터치 공통). timeStamp 는 입력 이벤트의 시각 */
-  private press(lane: LaneIndex, timeStamp: number): void {
+  private press(lane: LaneIndex, timeStamp: number, transferSongMs?: number): void {
     if (this.flow.phase !== 'playing') return;
     const player = this.player;
     const session = this.session;
     if (player === null || session === null) return;
     if (!this.lanes.press(lane)) return; // 이미 눌려 있음 (키보드 + 마우스 동시 입력 등)
-    const songMs = player.inputEventToSongMs(timeStamp);
+    const songMs = transferSongMs ?? player.inputEventToSongMs(timeStamp);
     const now = performance.now();
     this.setLaneDown(lane, true);
     this.lastLane = lane;
     const burst = this.activeBurstIndex(songMs);
     const before = burst >= 0 ? session.burstRemaining(burst) : 0;
-    this.handleEvents(session.pressLane(lane, songMs), now);
+    this.handleEvents(session.pressLane(lane, songMs, transferSongMs !== undefined), now);
     if (burst >= 0 && session.burstRemaining(burst) < before) {
       // 연타를 한 번 셌다: 작은 이펙트와 누름 소리
       this.renderer?.effects.burstPress(now);
@@ -859,14 +873,14 @@ export class PlayController {
   }
 
   /** 레인 뗌 처리 */
-  private release(lane: LaneIndex, timeStamp: number): void {
+  private release(lane: LaneIndex, timeStamp: number, transferSongMs?: number): void {
     if (!this.lanes.release(lane)) return;
     this.setLaneDown(lane, false);
     if (this.flow.phase !== 'playing') return;
     const player = this.player;
     const session = this.session;
     if (player === null || session === null) return;
-    const songMs = player.inputEventToSongMs(timeStamp);
+    const songMs = transferSongMs ?? player.inputEventToSongMs(timeStamp);
     const now = performance.now();
     this.handleEvents(session.releaseLane(lane, songMs), now);
     if (session.snapshot(songMs).failed) this.failRun(now, songMs);
@@ -884,6 +898,10 @@ export class PlayController {
     const lane = laneFromKey(event.code, this.config.input, this.keyMode);
     if (lane === null) return;
     event.preventDefault();
+    if (this.hasSlides) {
+      if (this.flow.phase !== 'playing' || this.slideKeys.has(event.code)) return;
+      this.slideKeys.add(event.code);
+    }
     this.press(lane, event.timeStamp);
   }
 
@@ -892,13 +910,20 @@ export class PlayController {
     const lane = laneFromKey(event.code, this.config.input, this.keyMode);
     if (lane === null) return;
     event.preventDefault();
+    if (this.hasSlides && !this.slideKeys.delete(event.code)) return;
     this.release(lane, event.timeStamp);
   }
 
-  private onPointerDown(event: PointerEvent): void {
+  private pointerLaneAt(event: PointerEvent): LaneIndex | null {
     const layer = this.hud.inputLayer;
     const rect = layer.getBoundingClientRect();
-    const lane = laneFromPointer(relativeX(event.clientX, rect.left, rect.width), this.config.input, this.keyMode, this.zones10c);
+    return laneFromPointer(relativeX(event.clientX, rect.left, rect.width), this.config.input, this.keyMode, this.zones10c);
+  }
+
+  private onPointerDown(event: PointerEvent): void {
+    if (this.hasSlides && this.flow.phase !== 'playing') return;
+    const layer = this.hud.inputLayer;
+    const lane = this.pointerLaneAt(event);
     if (lane === null) return;
     event.preventDefault();
     try {
@@ -909,6 +934,19 @@ export class PlayController {
     }
     if (!this.pointerLanes.down(event.pointerId, lane)) return;
     this.press(lane, event.timeStamp);
+  }
+
+  private onPointerMove(event: PointerEvent): void {
+    if (event.pointerType !== 'touch' || this.flow.phase !== 'playing') return;
+    const from = this.pointerLanes.lane(event.pointerId);
+    if (from === undefined) return;
+    const target = this.session?.slideTargetForLane(from);
+    if (target === undefined || target !== this.pointerLaneAt(event)) return;
+    const songMs = this.player?.inputEventToSongMs(event.timeStamp);
+    if (songMs === undefined) return;
+    this.pointerLanes.move(event.pointerId, target);
+    this.release(from, event.timeStamp, songMs);
+    this.press(target, event.timeStamp, songMs);
   }
 
   private onPointerUp(event: PointerEvent): void {

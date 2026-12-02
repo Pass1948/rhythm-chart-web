@@ -1,7 +1,14 @@
 // [테스트] 팝업: 현재 채보를 낙하 미리보기로 보며 키보드(설정 가능) 또는 화면 터치로 판정해 본다. 메인 화면과 독립적으로 동작한다.
 // 판정에만 입력 지연 보정을 적용한다. 채보 데이터·내보내기 시각은 바꾸지 않는다.
 import { api } from '../../app/localApi.js';
-import { hasSlidePoints, SLIDE_PREVIEW_MESSAGE } from '../../core/slidePoints.ts';
+import { noteIdsForDifficulty } from '../../chartPlay/noteIds.ts';
+import { toPlayChart } from '../../chartPlay/toPlayChart.ts';
+import { buildUnityData, UNITY_FORMAT_4KEY_SLIDE } from '../../core/chartIo.ts';
+import { holdTickIntervalMs, JudgeEngine } from '../../play/core/rules/judge/judgeEngine';
+import { SLIDE_JUDGE } from '../../play/core/rules/judge/slideJudge';
+import { LaneHoldCounter, PointerLaneTracker } from '../../play/inputMapper';
+import { PLAY_CONFIG } from '../../play/playConfig';
+import { slidePath } from '../../play/slidePath';
 import { AudioEngine } from './audio.js';
 import { isLong, noteEnd } from './edit_rules.js';
 import { judgeBurst, judgeHold, judgeTap } from './judge_rules.js';
@@ -31,6 +38,10 @@ let rate = 1;         // 재생 속도 (저장하지 않음, 매번 1.0 배로 �
 let usedRates = new Set(); // 이번 테스트에서 쓴 속도들
 let session = false;  // 시작해서 아직 끝나지 않은 테스트
 let held = [false, false, false, false];
+const slideLaneCounter = new LaneHoldCounter();
+const slideKeys = new Set();
+let slideJudge = null;
+let slideItems = [];
 let km = 2; // 열린 채보의 키 모드 (2 | 4). 4키는 S D K L 고정, 화면 4등분
 let stats = null;
 let running = false;
@@ -54,19 +65,33 @@ async function init() {
   initThemeMode(); // 메인과 같은 화면 모드로 열리고, 메인에서 바꾸면 함께 바뀐다(storage 이벤트)
   const data = window.opener && window.opener.__getTestData ? window.opener.__getTestData() : null;
   if (!data) return fail('메인 화면에서 [테스트] 버튼으로 열어 주세요.');
-  if (hasSlidePoints(data.chart.difficulties[data.diffIndex]?.notes ?? [])) {
-    $('startBtn').textContent = '시작할 수 없음';
-    return fail(SLIDE_PREVIEW_MESSAGE);
-  }
   $('judgeText').textContent = '곡을 불러오는 중입니다… (끝나면 [시작]이 켜집니다)';
   try {
     cfg = (await api.config()).judge; // 판정 폭은 서버 설정(config/judge.json)을 사용
     await loadSettings();
     km = data.chart.keyMode === 4 ? 4 : 2;
-    map = new BpmMap(data.chart.timing.bpm_map, data.chart.song.audio_offset_ms || 0);
-    allItems = data.chart.difficulties[data.diffIndex].notes.map((n) => ({
-      note: n, startMs: map.tickToAudioMs(n.tick), endMs: map.tickToAudioMs(noteEnd(n)), state: 'wait', presses: [],
-    })).sort((a, b) => a.startMs - b.startMs);
+    const difficulty = data.chart.difficulties[data.diffIndex];
+    const slides = new Map();
+    if (difficulty.notes.some((note) => note.slide_points !== undefined)) {
+      const unity = buildUnityData({ ...data.chart, difficulties: [difficulty] });
+      if (unity.format === UNITY_FORMAT_4KEY_SLIDE) {
+        const preview = toPlayChart(unity, difficulty.name, { noteIds: noteIdsForDifficulty(data.chart, difficulty.name) });
+        preview.notes.forEach((note, index) => {
+          if (note.slidePoints?.length) slides.set(preview.noteIds[index], note);
+        });
+      }
+    }
+    const offset = (data.chart.song.audio_offset_ms || 0) + (slides.size ? data.chart.song.decoder_delay_ms || 0 : 0);
+    map = new BpmMap(data.chart.timing.bpm_map, offset);
+    allItems = difficulty.notes.map((n) => {
+      const slide = slides.get(n.id);
+      return {
+        note: n, slide,
+        startMs: slide?.timeMs ?? map.tickToAudioMs(n.tick),
+        endMs: slide ? slide.timeMs + slide.durationMs : map.tickToAudioMs(noteEnd(n)),
+        state: 'wait', presses: [],
+      };
+    }).sort((a, b) => a.startMs - b.startMs);
     items = allItems;
     if (data.startMode) $('startMode').value = data.startMode; // 메인의 [여기서부터 테스트]로 열린 경우
     await audio.load(data.audioUrl);
@@ -130,9 +155,10 @@ async function startInner() {
   if (!st.ok) { msg(st.reason); return fail(st.reason); }
   items = st.full ? allItems : itemsFrom(allItems, st.ms); // 시작 위치 앞의 노트(걸쳐 있는 롱노트·연타 포함)는 나오지 않고 집계에도 넣지 않는다
   if (!items.length) { msg('시작 위치 뒤에 노트가 없습니다. 더 앞쪽을 골라 주세요.'); return fail('시작 위치 뒤에 노트가 없습니다.'); }
-  for (const it of items) { it.state = 'wait'; it.presses = []; it.grade = null; }
-  stats = { perfect: 0, great: 0, good: 0, clear: 0, miss: 0, combo: 0, maxCombo: 0, diffs: [], misses: [] };
+  for (const it of items) { it.state = 'wait'; it.presses = []; it.grade = null; it.excluded = false; it.ticks = 0; }
+  stats = { perfect: 0, great: 0, good: 0, bad: 0, clear: 0, miss: 0, combo: 0, maxCombo: 0, diffs: [], misses: [] };
   held = [false, false, false, false];
+  resetSlideJudge();
   running = false;
   paused = false;
   const tok = ++resumeToken; // 카운트인 중에 [중지]·[처음부터 다시]를 누르면 올라가서, 늦게 도착한 시작을 취소한다
@@ -188,7 +214,7 @@ function record(it, res) {
   } else {
     stats.combo = 0;
   }
-  const label = { perfect: 'PERFECT', great: 'GREAT', good: 'GOOD', clear: 'CLEAR', miss: 'MISS' }[res.result];
+  const label = { perfect: 'PERFECT', great: 'GREAT', good: 'GOOD', bad: 'BAD', clear: 'CLEAR', miss: 'MISS' }[res.result];
   showJudge(judgeLabel(label, res.diff, settings.show_diff));
   $('combo').textContent = `콤보 ${stats.combo}`;
 }
@@ -201,16 +227,48 @@ function showJudge(text) {
   j.classList.toggle('j-auto', text.includes('자동으로 멈췄습니다'));
 }
 
+function resetSlideJudge() {
+  slideLaneCounter.clear();
+  slideKeys.clear();
+  slidePointers.clear();
+  pointerLane.clear();
+  slideItems = items.filter((it) => it.slide && it.state === 'wait');
+  const interval = holdTickIntervalMs(map.rows[0].bpm, SLIDE_JUDGE);
+  slideJudge = slideItems.length ? new JudgeEngine(slideItems.map((it) => it.slide), SLIDE_JUDGE, interval) : null;
+}
+
+function handleSlideEvents(events) {
+  let consumed = false;
+  for (const event of events) {
+    const it = slideItems[event.noteIndex];
+    if (event.kind === 'holdStarted') {
+      it.state = 'active';
+      showJudge(event.grade.toUpperCase());
+      consumed = true;
+    } else if (event.kind === 'holdTransferred') {
+      consumed = true;
+    } else if (event.kind === 'holdTick') {
+      it.ticks += 1;
+    } else if (event.kind === 'resolved') {
+      const success = event.grade !== 'miss';
+      record(it, { result: event.grade, success, diff: success ? event.deltaMs ?? undefined : undefined });
+    }
+  }
+  return consumed;
+}
+
 // 키·터치를 눌렀을 때
-function press(lane) {
+function press(lane, transferMs) {
   if (measuring) return measurePress();
-  if (!running || held[lane]) return;
+  if (!running || (slideJudge ? !slideLaneCounter.press(lane) : held[lane])) return;
   held[lane] = true;
-  const pos = adj(audio.position); // 누른 시각 − 보정값
+  const pos = transferMs ?? adj(audio.position);
+  if (slideJudge && handleSlideEvents(slideJudge.pressLane(lane, pos, transferMs !== undefined))) return;
+  if (transferMs !== undefined) return;
   // 연타노트는 양쪽 레인 노트: 구간 안에서는 양쪽 키 어느 쪽을 눌러도 횟수가 올라간다
   const burst = items.find((it) => it.note.type === 'burst' && it.state !== 'done' && pos >= it.startMs && pos <= it.endMs);
   if (burst) { burst.state = 'active'; burst.presses.push(pos); return; }
-  const cand = items.filter((it) => it.note.type !== 'burst' && it.note.lane === lane && it.state === 'wait' && Math.abs(it.startMs - pos) <= jcfg().good_ms)
+  const cand = items.filter((it) => !it.slide && it.note.type !== 'burst' && it.note.lane === lane && it.state === 'wait' && Math.abs(it.startMs - pos) <= jcfg().good_ms)
     .sort((a, b) => Math.abs(a.startMs - pos) - Math.abs(b.startMs - pos))[0];
   if (!cand) return;
   const n = cand.note;
@@ -219,18 +277,24 @@ function press(lane) {
 }
 
 // 키·터치를 뗐을 때: 롱노트 중간 이탈은 miss
-function release(lane) {
+function release(lane, transferMs) {
+  if (slideJudge && !slideLaneCounter.release(lane)) return;
   held[lane] = false;
   if (!running) return;
-  const pos = adj(audio.position); // 뗀 시각도 같은 보정
-  const hold = items.find((it) => it.note.lane === lane && it.note.type === 'hold' && it.state === 'active');
+  const pos = transferMs ?? adj(audio.position);
+  if (slideJudge) handleSlideEvents(slideJudge.releaseLane(lane, pos));
+  const hold = items.find((it) => !it.slide && it.note.lane === lane && it.note.type === 'hold' && it.state === 'active');
   if (hold) record(hold, judgeHold(hold.startMs, hold.endMs - hold.startMs, hold.pressMs, pos, jcfg()));
 }
 
 // 지나간 노트를 자동으로 마무리한다 (pos = 보정한 현재 위치)
 function update(pos) {
+  if (slideJudge) {
+    const events = audio.playing ? slideJudge.advance(pos - PLAY_CONFIG.advanceMarginMs) : slideJudge.finish();
+    handleSlideEvents(events);
+  }
   for (const it of items) {
-    if (it.state === 'done') continue;
+    if (it.state === 'done' || it.slide) continue;
     const n = it.note;
     if (it.state === 'wait' && n.type !== 'burst' && pos > it.startMs + jcfg().good_ms) record(it, { result: 'miss', success: false });
     else if (it.state === 'active' && n.type === 'hold' && pos >= it.endMs) {
@@ -269,7 +333,10 @@ function finish() {
   const notice = rateNotice(usedRates);
   if (notice) add(notice).id = 'resRate';
   add('결과');
-  add(`PERFECT ${stats.perfect} · GREAT ${stats.great} · GOOD ${stats.good} · CLEAR(연타) ${stats.clear} · MISS ${stats.miss}`);
+  const slides = countedItems(items).filter((it) => it.slide);
+  const bad = slides.length ? ` · BAD ${stats.bad}` : '';
+  add(`PERFECT ${stats.perfect} · GREAT ${stats.great} · GOOD ${stats.good}${bad} · CLEAR(연타) ${stats.clear} · MISS ${stats.miss}`);
+  if (slides.length) add(`슬라이드 유지 틱 ${slides.reduce((sum, it) => sum + it.ticks, 0)}개`);
   add(`최대 콤보 ${stats.maxCombo} · 성공률 ${total ? Math.round((100 * ok) / total) : 0}%`);
   const st = errorStats(stats.diffs);
   if (st.count) {
@@ -369,6 +436,7 @@ function pauseTest(reason) {
   held = [false, false];
   audio.pause(); // 이 순간의 곡 위치가 pausedPos 에 저장된다
   const dropped = excludeInProgress(items, adj(audio.pausedPos)); // 진행 중이던 롱노트·연타는 결과에서 제외
+  resetSlideJudge();
   showJudge(reason || '일시정지');
   $('pauseText').textContent = `${reason ? reason + ' ' : ''}일시정지 중입니다. 설정을 바꿀 수 있습니다. (Esc 로도 이어하기)${dropped ? ` 진행 중이던 롱노트·연타 ${dropped}개는 결과에서 빠집니다.` : ''}`;
   $('pauseBox').hidden = false;
@@ -478,7 +546,9 @@ function frame() {
     const y0 = yOf(it.startMs);
     const y1 = yOf(it.endMs);
     ctx.globalAlpha = it.state === 'done' ? 0.35 : 1;
-    if (n.type === 'tap') drawTap(ctx, cx, y0, Math.min(16, laneW * 0.1), false);
+    if (it.slide) {
+      if (!it.excluded && (it.state !== 'done' || it.grade === 'miss')) drawSlide(it, pos, laneW, yOf);
+    } else if (n.type === 'tap') drawTap(ctx, cx, y0, Math.min(16, laneW * 0.1), false);
     else if (n.type === 'hold') drawHold(ctx, cx, y0, y1, laneW * 0.5, false);
     else drawBurst(ctx, cx, y0, y1, w - 16, Math.max(0, n.count - it.presses.length), false); // 숫자 = 남은 횟수
     ctx.globalAlpha = 1;
@@ -499,6 +569,29 @@ function frame() {
     ctx.fillText(`오른쪽 (${keyLabel(settings.key_right)})`, laneW * 1.5, h - 20);
   }
   requestAnimationFrame(frame);
+}
+
+function drawSlide(it, pos, laneW, yOf) {
+  const near = it.state === 'active' ? pos : pos - 300;
+  const samples = slidePath(it.slide, near, pos + leadMs());
+  if (samples.length < 2) return;
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  for (const [index, sample] of samples.entries()) {
+    const x = laneW * (sample.fromLane + (sample.toLane - sample.fromLane) * sample.mix + 0.5);
+    const y = yOf(sample.timeMs);
+    if (index === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = COLORS.holdLine;
+  ctx.lineWidth = laneW * 0.5 + 2;
+  ctx.stroke();
+  ctx.strokeStyle = COLORS.holdFill;
+  ctx.lineWidth = laneW * 0.5;
+  ctx.stroke();
+  ctx.restore();
 }
 
 // ----- 설정 (입력 지연 보정, 키, 표시) -----
@@ -525,6 +618,9 @@ function renderSettings() {
   $('leadRange').value = settings.lead_ms;
   $('leadVal').textContent = settings.lead_ms;
   $('help').textContent = km === 4 ? '4키 채보입니다. 키보드 S D K L (왼쪽부터 1~4레인) 또는 화면을 4등분해서 누르세요. 같은 시각에 노트가 2개 나올 수 있으니 두 키를 함께 누르세요. 롱노트는 끝까지 누르고 있으세요. 연타노트(넓은 주황 막대)는 4개 키 어느 쪽이든 눌러서 횟수를 채우세요. (4키의 키 배치는 바꿀 수 없습니다)' : `키보드 ${l}(왼쪽) · ${r}(오른쪽) 또는 화면 왼쪽/오른쪽을 누르세요. 롱노트는 끝까지 누르고 있으세요. 연타노트(넓은 주황 막대)는 양쪽 키 어느 쪽이든 눌러서 숫자(남은 횟수)를 0으로 만드세요.`;
+  if (allItems.some((it) => it.slide)) {
+    $('help').textContent += ' 슬라이드는 경유점에 맞춰 도착 키를 새로 누르거나 손가락을 옮기세요.';
+  }
   const est = outputLatencyMs;
   $('outLatency').textContent = est === null ? '이 컴퓨터의 소리 출력 지연을 알 수 없습니다. [지연 측정]을 이용해 주세요.' : `이 컴퓨터의 소리 출력 지연 약 ${est}ms (참고용, 자동 적용되지 않습니다)`;
   $('btnApplyEst').hidden = est === null;
@@ -686,12 +782,15 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && !e.repeat) { if (paused) resumeTest(); else if (running) pauseTest(); return; } // Esc = 일시정지 / 이어하기 (레인 키로는 쓸 수 없는 키)
   if (e.repeat || typingInField(e)) return;
   const lane = laneForCode(e.code, settings, km);
-  if (lane >= 0) press(lane);
+  if (lane < 0) return;
+  if (slideJudge && running) slideKeys.add(e.code);
+  press(lane);
 });
 window.addEventListener('keyup', (e) => {
   if (typingInField(e)) return;
   const lane = laneForCode(e.code, settings, km);
-  if (lane >= 0) release(lane);
+  if (lane < 0 || (slideJudge && !slideKeys.delete(e.code))) return;
+  release(lane);
 });
 // 설정 칸 연결
 $('latRange').addEventListener('input', () => { $('latNum').value = $('latRange').value; });
@@ -718,19 +817,38 @@ $('leadRange').addEventListener('input', () => { settings.lead_ms = clampLead($(
 $('leadRange').addEventListener('change', () => saveSettings({ lead_ms: settings.lead_ms }));
 // 화면 터치/클릭: 2키는 왼쪽 절반 = 왼쪽 레인·오른쪽 절반 = 오른쪽 레인, 4키는 화면을 4등분
 const pointerLane = new Map();
+const slidePointers = new PointerLaneTracker();
+const pointerLaneAt = (e) => {
+  const rect = canvas.getBoundingClientRect();
+  return laneOfRelativeX((e.clientX - rect.left) / rect.width, km);
+};
 canvas.addEventListener('pointerdown', (e) => {
-  const lane = laneOfRelativeX(e.offsetX / canvas.getBoundingClientRect().width, km); // 2키 절반, 4키 4등분
-  pointerLane.set(e.pointerId, lane);
+  const lane = pointerLaneAt(e);
+  if (slideJudge) {
+    if (!running || !slidePointers.down(e.pointerId, lane)) return;
+  } else pointerLane.set(e.pointerId, lane);
   canvas.setPointerCapture(e.pointerId);
   press(lane);
 });
+canvas.addEventListener('pointermove', (e) => {
+  if (!running || !slideJudge || e.pointerType !== 'touch') return;
+  const from = slidePointers.lane(e.pointerId);
+  if (from === undefined) return;
+  const target = slideJudge.slideTargetForLane(from);
+  if (target === undefined || target !== pointerLaneAt(e)) return;
+  const pos = adj(audio.position);
+  slidePointers.move(e.pointerId, target);
+  release(from, pos);
+  press(target, pos);
+});
 const up = (e) => {
-  const lane = pointerLane.get(e.pointerId);
+  const lane = slidePointers.up(e.pointerId) ?? pointerLane.get(e.pointerId);
   pointerLane.delete(e.pointerId);
   if (lane !== undefined) release(lane);
 };
 canvas.addEventListener('pointerup', up);
 canvas.addEventListener('pointercancel', up);
+canvas.addEventListener('lostpointercapture', up);
 window.addEventListener('beforeunload', () => audio.stop());
 // 자동 확인용: 화면 점검 도구가 박자 시각을 읽을 수 있게 한다 (사용자 기능 아님)
 window.__testHook = { audio, rate: () => rate, state: () => ({ running, paused, resuming, counting }), stats: () => stats, pause: pauseTest, resume: resumeTest, measuring: () => measuring, settings: () => settings, items: () => items, allItems: () => allItems, barStartTick: (b) => barStartTick(map, b) };

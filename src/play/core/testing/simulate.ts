@@ -1,5 +1,5 @@
 // 테스트용 플레이 시뮬레이터: 채보 노트마다 "이렇게 치겠다"는 계획을 받아 입력 이벤트를 만들어 세션에 넣는다.
-import type { ChartNote } from '../chart/types';
+import type { ChartNote, LaneIndex } from '../chart/types';
 import type { Grade } from '../config/gameConfig';
 import type { RhythmSession } from '../rules/session/rhythmSession';
 
@@ -9,7 +9,7 @@ export type NotePlan = number | null;
 interface InputEvent {
   timeMs: number;
   kind: 'press' | 'release';
-  lane: 0 | 1;
+  lane: LaneIndex;
 }
 
 /** 시뮬레이션 결과: 기대하는 등급 집계는 계획에서 직접 계산해 엔진 결과와 비교할 수 있게 한다. */
@@ -24,12 +24,17 @@ export function buildInputs(notes: readonly ChartNote[], plan: (note: ChartNote,
     const delta = plan(note, index);
     if (delta === null) return;
     if (note.type === 'tap') {
-      const lane = note.lane as 0 | 1;
+      const lane = note.lane as LaneIndex;
       inputs.push({ timeMs: note.timeMs + delta, kind: 'press', lane });
       inputs.push({ timeMs: note.timeMs + delta + 1, kind: 'release', lane });
     } else if (note.type === 'hold') {
-      const lane = note.lane as 0 | 1;
+      let lane = note.lane as LaneIndex;
       inputs.push({ timeMs: note.timeMs + delta, kind: 'press', lane });
+      for (const point of note.slidePoints ?? []) {
+        inputs.push({ timeMs: point.timeMs, kind: 'release', lane });
+        lane = point.lane;
+        inputs.push({ timeMs: point.timeMs, kind: 'press', lane });
+      }
       inputs.push({ timeMs: note.timeMs + note.durationMs, kind: 'release', lane });
     } else {
       const spacing = note.durationMs / note.count;

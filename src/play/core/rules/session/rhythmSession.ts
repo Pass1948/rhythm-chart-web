@@ -73,9 +73,13 @@ export class RhythmSession {
   }
 
   /** 레인을 눌렀다. 곡 시간(ms)은 입력 지연 보정이 적용된 값을 넘긴다. */
-  pressLane(lane: LaneIndex, timeMs: number): JudgeEvent[] {
+  pressLane(lane: LaneIndex, timeMs: number, transferOnly = false): JudgeEvent[] {
     if (!this.isActive()) return [];
-    return this.consume(this.judge.pressLane(lane, timeMs));
+    return this.consume(this.judge.pressLane(lane, timeMs, transferOnly));
+  }
+
+  slideTargetForLane(lane: LaneIndex): LaneIndex | undefined {
+    return this.judge.slideTargetForLane(lane);
   }
 
   /** 레인에서 손을 뗐다. */
@@ -85,9 +89,9 @@ export class RhythmSession {
   }
 
   /** 곡 시간이 흘렀다. 매 프레임 호출한다. */
-  advance(timeMs: number): JudgeEvent[] {
+  advance(timeMs: number, slideTimeMs = timeMs): JudgeEvent[] {
     if (!this.isActive()) return [];
-    return this.consume(this.judge.advance(timeMs));
+    return this.consume(this.judge.advance(timeMs, slideTimeMs));
   }
 
   /** 곡이 끝났다. 남은 노트를 모두 확정한다. */

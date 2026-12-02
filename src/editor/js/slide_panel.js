@@ -1,5 +1,4 @@
 import { RESOLUTION } from '../../core/schema.ts';
-import { hasSlidePoints, SLIDE_PREVIEW_MESSAGE } from '../../core/slidePoints.ts';
 import { updateSelected } from './actions.js';
 import { FOUR_KEY_LABELS } from './edit_rules.js';
 import { addSlidePoint, applySlidePreset, editableSlidePoints, editSlidePoint, slidePointGapWarning, SLIDE_PRESETS } from './slide_edit.ts';
@@ -53,7 +52,7 @@ export function renderSlidePanel(host, note) {
       ${SLIDE_PRESETS.map(([key, label]) => `<button type="button" class="sm" data-slide-preset="${key}">${label}</button>`).join('')}
     </div>
     <small class="help">프리셋은 시작 레인과 경유점 목록을 바꿀 수 있습니다.</small>
-    ${hasSlidePoints(notes()) ? `<p class="help">${SLIDE_PREVIEW_MESSAGE} 슬라이드 판정과 렌더링 지원을 준비 중입니다.</p>` : ''}
+    ${order?.length ? '<p class="help">테스트에서 경유점에 맞춰 도착 레인 키를 새로 누르거나 손가락을 옮기세요. 전환 범위는 곡 시각 기준 ±120ms이며, 출발 레인을 먼저 떼면 공백은 최대 45ms입니다.</p>' : ''}
     <small class="help slide-feedback" role="status">${order ? slidePointGapWarning(note, order.map(({ point }) => point), S.map) : ''}</small>`;
   host.append(panel);
 
