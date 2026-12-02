@@ -75,3 +75,18 @@ export function noteProgress(noteTimeMs: number, songMs: number, visualOffsetMs:
 export function judgeCircleCenter(shape: RailShape, lane: number, laneCount: number = 2): { x: number; y: number } {
   return { x: laneCenterX(shape, lane, 1, laneCount), y: shape.config.judgeY };
 }
+
+/** 편집기 테스트 Canvas에서 낙하, 판정 표시, 안내가 공유하는 배치. */
+export function editorTestLayout(width: number, height: number, laneCount: number) {
+  const config = PLAY_CONFIG.editorTest;
+  const laneWidth = width / laneCount;
+  const judgeY = Math.max(config.spawnY, height - config.judgeBottomGap);
+  return {
+    laneWidth,
+    spawnY: config.spawnY,
+    judgeY,
+    keyLabelY: judgeY + config.keyLabelOffset,
+    judgeRadius: Math.min(config.judgeRadiusMax, laneWidth * config.judgeRadiusLaneRatio),
+    noteRadius: Math.min(config.noteRadiusMax, laneWidth * config.noteRadiusLaneRatio),
+  };
+}

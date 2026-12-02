@@ -7,6 +7,10 @@ import type { JudgeShape } from './judgeGeometry';
 /** 화면 기준 크기 (메뉴와 같은 세로 720x1280. 값은 viewConfig 한 곳에서 읽는다) */
 export const PLAY_VIEW = STAGE_VIEW;
 
+const railTopY = 350;
+const railJudgeY = 1110;
+const railBottomY = railJudgeY + 120;
+
 export const PLAY_CONFIG = {
   /** 시작할 때 3·2·1 카운트 (초) */
   startCountdownSec: 3,
@@ -26,18 +30,17 @@ export const PLAY_CONFIG = {
 
   /**
    * 레일 원근 모양 (세로 720x1280 화면 좌표) [임시, 사용자 확인 필요]. 위가 좁고 아래가 넓은 사다리꼴.
-   * 레일 높이 = bottomY - topY = 780 (화면 높이의 약 61%). 판정원 높이 = judgeY / 1280 ≈ 79%.
    */
   rail: {
     centerX: 360,
     /** 레일 맨 위(노트가 나타나는 곳)의 y 와 전체 폭 */
-    topY: 350,
+    topY: railTopY,
     topWidth: 190,
     /** 판정선의 y 와 그 위치에서의 레일 전체 폭 */
-    judgeY: 1010,
+    judgeY: railJudgeY,
     judgeWidth: 620,
     /** 레일 맨 아래(화면에 보이는 끝)의 y */
-    bottomY: 1130,
+    bottomY: railBottomY,
     /** 중앙 구분선 굵기와 레일 바깥 테두리 굵기 (px) */
     centerLineWidth: 5,
     edgeWidth: 7,
@@ -45,12 +48,15 @@ export const PLAY_CONFIG = {
 
   /** 노트 모양 */
   note: {
-    /** 판정선에서의 단타 반지름 (px). 원근에 따라 멀수록 작아진다 */
-    tapRadius: 46,
-    /** 단타 바깥 외곽선 두께 (px, 판정선 기준) */
-    tapOutline: 5,
-    /** 단타 가운데 크림색 점의 반지름 비율 */
+    /** 판정선에서의 마름모 가로 반폭과 흰 윤곽의 추가 반폭 (px) */
+    tapHalfWidth: 46,
+    diamondOutline: 5,
+    /** 단타 가운데 크림색 마름모의 크기 비율 */
     tapCenterRatio: 0.32,
+    /** 롱노트 끝과 슬라이드 도착 마커의 가로 반폭 (px) */
+    holdMarkerHalfWidth: 24,
+    /** 롱노트 캡슐과 슬라이드 몸통의 반폭 (px) */
+    holdRadius: 46,
     /** 롱노트 막대 폭: 레인 폭 대비 비율 */
     holdWidthRatio: 0.5,
     /** 연타 막대 폭: 전체 레일 폭 대비 비율 */
@@ -81,8 +87,18 @@ export const PLAY_CONFIG = {
     innerOutlineOpacity: 0.95,
     innerFillOpacity: 0.06,
   },
-  /** 편집기 테스트의 가변 폭 Canvas에서 쓰는 판정 표시의 가로 반폭 */
-  editorTest: { judgeRadiusMax: 26, judgeRadiusLaneRatio: 0.22 },
+  /** 편집기 테스트 Canvas 좌표와 레인 폭에 따른 도형 크기 */
+  editorTest: {
+    spawnY: 10,
+    judgeBottomGap: 62,
+    keyLabelOffset: 38,
+    judgeRadiusMax: 26,
+    judgeRadiusLaneRatio: 0.22,
+    noteRadiusMax: 16,
+    noteRadiusLaneRatio: 0.1,
+    markerRadiusRatio: 0.75,
+    diamondOutline: 1.5,
+  },
 
   /** 키 안내 (각 판정원 바로 옆 바깥쪽: 왼쪽 판정원은 그 왼쪽, 오른쪽 판정원은 그 오른쪽). 키보드를 쓸 때만 보인다 */
   keyGuide: {
@@ -113,17 +129,18 @@ export const PLAY_CONFIG = {
     panelHeight: 106,
     panelGap: 10,
     /** 판정 글자·콤보 묶음의 아래 끝 y (판정원 위) */
-    judgeBlockBottomY: 930,
+    judgeBlockBottomY: railJudgeY - 80,
     /** 시작 카운트다운 숫자와 FEVER! 글자의 위 y */
     countdownTop: 540,
     feverTitleTop: 560,
     /** 터치 안내(탭 영역)의 위·아래 y */
-    tapZoneTop: 350,
-    tapZoneBottom: 1130,
+    tapZoneTop: railTopY,
+    tapZoneBottom: railBottomY,
   },
 
   /** 색 (팔레트: 크림/블랙/차콜/핫핑크/민트) */
   colors: {
+    white: 0xffffff,
     cream: 0xfbf3e8,
     black: 0x0e090f,
     pink: 0xfb4ea1,

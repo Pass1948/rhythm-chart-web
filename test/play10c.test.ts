@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { V10C, V10C_VIEW } from '../src/play10c/config10c.ts';
 import {
-  coverWidths, drainStep, edgeL, edgeR, gaugeLines, hpRatio, judgeCenter, judgeRadius, laneX, noteY, notePose, stageFit, titleScrollOffset, widthAt, zoneBounds10c,
+  coverWidths, drainStep, edgeL, edgeR, gaugeLines, heroCrop, hpRatio, judgeCenter, judgeKeyLabelY, judgeRadius, laneX, noteY, notePose, stageFit, strikeWaistX, titleScrollOffset, widthAt, zoneBounds10c,
 } from '../src/play10c/geometry10c.ts';
 import { laneFromPointer, zoneIndex } from '../src/play/inputMapper.ts';
 import { DEFAULT_APP_SETTINGS, sanitizeAppSettings } from '../src/storage/settingsStore.ts';
@@ -13,26 +13,54 @@ describe('레일 기하 (참고 HTML 식)', () => {
     expect(widthAt(1000)).toBeCloseTo(217 + 670 * 0.445, 6);
     expect(edgeL(1000) + edgeR(1000)).toBeCloseTo(2 * V10C.rail.cx, 6);
   });
-  it('4레인: 판정선(1000)에서 레인 가운데는 같은 간격, 전체가 레일 가운데에 대칭', () => {
-    const xs = [0, 1, 2, 3].map((l) => laneX(l, 1000, 4));
+  it('4레인: 판정선에서 레인 가운데는 같은 간격, 전체가 레일 가운데에 대칭', () => {
+    const xs = [0, 1, 2, 3].map((l) => laneX(l, V10C.rail.judgeY, 4));
     const gap = xs[1]! - xs[0]!;
-    expect(gap).toBeCloseTo(widthAt(1000) / 4, 6);
+    expect(gap).toBeCloseTo(widthAt(V10C.rail.judgeY) / 4, 6);
     expect(xs[2]! - xs[1]!).toBeCloseTo(gap, 6);
     expect((xs[0]! + xs[3]!) / 2).toBeCloseTo(V10C.rail.cx, 6);
   });
   it('2레인: 가운데 x 두 개, 판정원 높이는 모두 judgeY', () => {
-    expect(laneX(0, 1000, 2)).toBeCloseTo(V10C.rail.cx - widthAt(1000) / 4, 6);
+    expect(laneX(0, V10C.rail.judgeY, 2)).toBeCloseTo(V10C.rail.cx - widthAt(V10C.rail.judgeY) / 4, 6);
     expect(judgeCenter(0, 2).y).toBe(V10C.rail.judgeY);
     expect(judgeCenter(1, 2).y).toBe(V10C.rail.judgeY);
   });
   it('4레인 판정 중심은 같은 높이에서 레일의 각 레인 가운데에 있다', () => {
     const centers = [0, 1, 2, 3].map((lane) => judgeCenter(lane, 4));
-    expect(centers.map(({ y }) => y)).toEqual([1000, 1000, 1000, 1000]);
-    expect(centers.map(({ x }) => x)).toEqual([0, 1, 2, 3].map((lane) => laneX(lane, 1000, 4)));
+    expect(centers.map(({ y }) => y)).toEqual([1180, 1180, 1180, 1180]);
+    expect(centers.map(({ x }) => x)).toEqual([0, 1, 2, 3].map((lane) => laneX(lane, V10C.rail.judgeY, 4)));
   });
   it('판정 표시의 가로 반폭은 4레인 58 / 2레인 70', () => {
     expect(judgeRadius(4)).toBe(58);
     expect(judgeRadius(2)).toBe(70);
+  });
+});
+
+describe('하단 캐릭터와 키 안내', () => {
+  it.each([
+    ['home', 300, 320],
+    ['strike', 352, 360],
+  ] as const)('%s 자세의 상반신은 같은 허리 높이에서 잘린다', (pose, imageWidth, imageHeight) => {
+    const style = V10C.bottom.hero[pose];
+    const crop = heroCrop(imageWidth, imageHeight, style);
+    expect(crop.sourceHeight).toBeCloseTo(imageHeight * style.waistY);
+    expect(crop.width / crop.height).toBeCloseTo(imageWidth / crop.sourceHeight);
+    expect(crop.top + crop.height).toBe(V10C.rail.judgeY + V10C.bottom.hero.waistGap);
+    expect(crop.top).toBeGreaterThan(1030);
+    expect(crop.height).toBeLessThan(120);
+  });
+
+  it.each([2, 4])('%i레인 키 안내는 판정 표시 아래에서 화면 안에 들어간다', (lanes) => {
+    expect(judgeKeyLabelY(lanes)).toBeGreaterThan(V10C.rail.judgeY + judgeRadius(lanes) * 0.86);
+    expect(judgeKeyLabelY(lanes) + V10C.judgeCircle.labelFontPx / 2).toBeLessThan(V10C_VIEW.height);
+  });
+
+  it.each([false, true])('좌우 반전 %s에서 망치 x와 판정 중심 x가 일치한다', (mirror) => {
+    const { strike, hammerX } = V10C.bottom.hero;
+    const { width } = heroCrop(352, 360, strike);
+    const judgeX = judgeCenter(mirror ? 3 : 0, 4).x;
+    const waistX = strikeWaistX(judgeX, width, mirror);
+    expect(waistX + (mirror ? -1 : 1) * (hammerX - strike.waistX) * width).toBeCloseTo(judgeX);
   });
 });
 
@@ -118,6 +146,7 @@ describe('PC 양옆 덮개·터치 구역·설정', () => {
     const b = zoneBounds10c(4);
     expect(b.length).toBe(3);
     expect(b[1]).toBeCloseTo(0.5, 2);
+    expect(b[0]).toBeCloseTo((judgeCenter(0, 4).x + judgeCenter(1, 4).x) / (2 * V10C_VIEW.width));
     const input = { keyboardEnabled: true, mouseEnabled: true, keyLeft: 'KeyS', keyRight: 'KeyF' };
     expect([0.05, b[0]! - 0.01, b[0]! + 0.01, 0.49, 0.51, b[2]! + 0.01, 0.95].map((x) => laneFromPointer(x, input, 4, b))).toEqual([0, 0, 1, 1, 2, 3, 3]);
     expect(zoneBounds10c(2)[0]).toBeCloseTo(0.5, 2);

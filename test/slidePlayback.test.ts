@@ -116,6 +116,13 @@ describe('slide path in song time', () => {
       { x: 300, y: 1430 }, { x: 0, y: 1430 },
     ]);
   });
+
+  it('marks slide arrivals only at their destination, including slanted legs', () => {
+    const arrivals = slidePath(zigzag, 620, 1900).filter((sample) => sample.arrival);
+    expect(arrivals.map((sample) => [sample.timeMs, sample.fromLane])).toEqual([
+      [1000, 3], [1400, 0], [1800, 2],
+    ]);
+  });
 });
 
 it('moves a captured touch to the slide destination without releasing another contact', () => {

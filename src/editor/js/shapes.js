@@ -70,7 +70,7 @@ export function drawTap(ctx, cx, cy, r, selected) {
 }
 
 // 롱노트: 둥근 막대 + 위·아래 손잡이 (y0=시작(아래), y1=끝(위))
-export function drawHold(ctx, cx, y0, y1, w, selected) {
+export function drawHold(ctx, cx, y0, y1, w, selected, showHandles = true) {
   const top = Math.min(y0, y1);
   const h = Math.abs(y0 - y1);
   ctx.beginPath();
@@ -79,6 +79,7 @@ export function drawHold(ctx, cx, y0, y1, w, selected) {
   ctx.fillStyle = theme.holdFill;
   ctx.fill();
   innerLine(ctx, selected, theme.holdLine);
+  if (!showHandles) return;
   ctx.fillStyle = selected ? theme.selectOuter : theme.holdLine;
   ctx.fillRect(cx - w / 2 - 2, top - 3, w + 4, 6); // 끝단 손잡이
   ctx.fillRect(cx - w / 2 - 2, top + Math.max(h, 4) - 3, w + 4, 6);

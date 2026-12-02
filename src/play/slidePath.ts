@@ -10,6 +10,7 @@ interface SlideSample {
   mix: number;
   joint?: boolean;
   cap?: boolean;
+  arrival?: boolean;
 }
 
 function sampleOnSegment(note: ChartNote, timeMs: number, nextIndex: number): SlideSample {
@@ -63,6 +64,7 @@ export function slidePath(note: ChartNote, nearMs: number, farMs: number): Slide
       path.push({ timeMs: time, fromLane: lane, toLane: lane, depthLane: lane, mix: 0, joint: true });
       at.joint = true;
     }
+    if (marker?.timeMs === time) at.arrival = true;
     if (time === note.timeMs || time === tailMs) at.cap = true;
     path.push(at);
   }

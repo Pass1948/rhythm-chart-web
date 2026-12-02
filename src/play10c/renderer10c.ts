@@ -4,7 +4,7 @@
 import type { Grade } from '../play/core/config/gameConfig';
 import type { ChartNote } from '../play/core/chart/types';
 import type { GameBurstAnchors, GameEffects, GameRenderer, GameStatus } from '../play/gameRenderer';
-import { traceJudgeTarget } from '../play/judgeCanvas';
+import { drawNoteDiamond, traceJudgeTarget } from '../play/judgeCanvas';
 import { judgeHeightRatio } from '../play/judgeGeometry';
 import { NOTE_STATE, fillNoteSpan, type NoteSpan, type VisibleNotes } from '../play/noteLayout';
 import { projectSlideSample, slidePath } from '../play/slidePath';
@@ -12,7 +12,7 @@ import barShape from './barShape.json' with { type: 'json' };
 import { V10C, V10C_VIEW } from './config10c';
 import { loadImages10c, type Images10c } from './images10c';
 import {
-  drainStep, edgeL, edgeR, gaugeLines, hpRatio, judgeCenter, judgeRadius, monsterRect, notePose, noteY, titleScrollOffset, widthAt,
+  drainStep, edgeL, edgeR, gaugeLines, heroCrop, hpRatio, judgeCenter, judgeKeyLabelY, judgeRadius, monsterRect, notePose, noteY, strikeWaistX, titleScrollOffset, widthAt,
   type NotePose,
 } from './geometry10c';
 
@@ -85,7 +85,7 @@ export class Renderer10C implements GameRenderer {
   private overkill = 0;
   private lastScore = 0;
   private lastHit = { side: 1 as -1 | 1, t: 99 };
-  private swing = { any: false, t: 99, dir: 1 as -1 | 1, tx: W / 2, ty: 1050 };
+  private swing = { any: false, t: 99, dir: 1 as -1 | 1, tx: W / 2 };
   private readonly pose: NotePose = { x: 0, y: 0, scale: 1, alpha: 1 };
   private readonly pose2: NotePose = { x: 0, y: 0, scale: 1, alpha: 1 };
   private readonly span: NoteSpan = { head: 0, tail: 0 };
@@ -173,7 +173,6 @@ export class Renderer10C implements GameRenderer {
     this.swing.t = 0;
     this.swing.dir = lane < n / 2 ? -1 : 1;
     this.swing.tx = c.x;
-    this.swing.ty = c.y;
     const side: -1 | 1 = lane < n / 2 ? -1 : 1;
     this.lastHit.side = side;
     this.lastHit.t = 0;
@@ -217,7 +216,6 @@ export class Renderer10C implements GameRenderer {
     this.swing.t = 0;
     this.swing.dir = 1;
     this.swing.tx = x;
-    this.swing.ty = y;
     this.lastHit.t = 0;
   }
 
@@ -294,12 +292,12 @@ export class Renderer10C implements GameRenderer {
     this.drawLane();
     this.drawPillars(vdt);
     this.drawGauges();
+    this.drawCharacter(vdt);
     this.drawJudgeCircles();
     this.drawRings(vdt);
     this.drawMonster(vdt, hp);
     this.drawNotes(visible, states, songMs, visualOffsetMs, fallTimeMs);
     this.drawProj(dt);
-    this.drawCharacter(vdt);
     this.drawHitFx(vdt);
     ctx.restore();
     this.drawHud();
@@ -463,7 +461,6 @@ export class Renderer10C implements GameRenderer {
     const r = judgeRadius(n);
     const jc = V10C.judgeCircle;
     const shape = V10C.judgeShape;
-    const halfHeight = r * judgeHeightRatio(shape);
     for (let i = 0; i < n; i += 1) {
       const { x, y } = judgeCenter(i, n);
       const col = i < n / 2 ? MINT : PINK;
@@ -492,11 +489,11 @@ export class Renderer10C implements GameRenderer {
       const label = this.keyLabels?.[i];
       if (label !== undefined) {
         ctx.save();
-        ctx.font = font(22);
+        ctx.font = font(jc.labelFontPx);
         ctx.fillStyle = 'rgba(255,246,238,.75)';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(label, x, y + halfHeight + jc.labelOffset);
+        ctx.fillText(label, x, judgeKeyLabelY(n));
         ctx.restore();
       }
     }
@@ -566,14 +563,18 @@ export class Renderer10C implements GameRenderer {
         ctx.save();
         ctx.lineCap = 'round';
         let previous: NotePose | undefined;
-        const dots: Array<{ pose: NotePose; radius: number }> = [];
+        const markers: NotePose[] = [];
         for (const sample of samples) {
           const pose = projectSlideSample(sample, (atLane, at) => notePose(atLane, 1 - (at - now) / fallTimeMs, n, aspect));
           if (previous !== undefined) this.strokeHoldSegment(previous, pose, r0, col, broken);
-          if (sample.cap || sample.joint) dots.push({ pose, radius: r0 * (sample.joint ? 0.55 : 0.5) });
+          if (sample.arrival || (sample.cap && sample.timeMs !== note.timeMs)) markers.push(pose);
           previous = pose;
         }
-        for (const { pose, radius } of dots) this.drawHoldDot(pose, radius, col, broken);
+        for (const pose of markers) this.drawHoldMarker(pose, r0, col, broken);
+        if (broken && bottom === this.span.head) {
+          notePose(lane, bottom, n, aspect, this.pose2);
+          this.drawHoldMarker(this.pose2, r0, col, true);
+        }
         ctx.restore();
         continue;
       }
@@ -590,9 +591,14 @@ export class Renderer10C implements GameRenderer {
         prevPose.y = this.pose.y;
         prevPose.scale = this.pose.scale;
       }
-      // 꼬리 끝 동그라미, 누르는 동안 판정원에 빛
-      notePose(lane, top, n, aspect, this.pose2);
-      this.drawHoldDot(this.pose2, r0 * 0.5, col, broken);
+      // 실제 꼬리와 놓친 머리의 끝점. 아직 누르지 않은 머리는 단타와 같이 그린다.
+      if (top === this.span.tail) {
+        notePose(lane, top, n, aspect, this.pose2);
+        this.drawHoldMarker(this.pose2, r0, col, broken);
+      }
+      if (broken && bottom === this.span.head) {
+        this.drawHoldMarker(this.pose, r0, col, true);
+      }
       ctx.restore();
     }
     // 2) 단타 위치 계산 + 동시 노트 연결선
@@ -630,22 +636,19 @@ export class Renderer10C implements GameRenderer {
         ctx.restore();
       }
     }
-    // 3) 단타 원
+    // 3) 단타와 입력 대기 중인 롱노트 머리
     for (const [i, P] of poses) {
       const colored = simple.differentColor && this.pair[i]! >= 0;
-      const r = r0 * P.scale * V10C.note.radiusRatio;
+      const { tapHalfWidthRatio, centerRatio, diamondOutline } = V10C.note;
+      const halfWidth = r0 * tapHalfWidthRatio;
       ctx.save();
       ctx.globalAlpha = P.alpha;
       ctx.shadowColor = colored ? simple.color : 'rgba(255,46,147,.6)';
       ctx.shadowBlur = 14 * P.scale;
-      ctx.fillStyle = colored ? simple.color : PINK;
-      ctx.beginPath();
-      ctx.arc(P.x, P.y, r, 0, 7);
-      ctx.fill();
+      drawNoteDiamond(ctx, P.x, P.y, halfWidth, diamondOutline, colored ? simple.color : PINK, P.scale);
       ctx.shadowBlur = 0;
       ctx.fillStyle = '#fff';
-      ctx.beginPath();
-      ctx.arc(P.x, P.y, r * 0.34, 0, 7);
+      traceJudgeTarget(ctx, 'diamond', P.x, P.y, halfWidth * P.scale * centerRatio);
       ctx.fill();
       ctx.restore();
     }
@@ -667,13 +670,10 @@ export class Renderer10C implements GameRenderer {
     ctx.stroke();
   }
 
-  private drawHoldDot(pose: NotePose, radius: number, color: string, broken: boolean): void {
+  private drawHoldMarker(pose: NotePose, judgeHalfWidth: number, color: string, broken: boolean): void {
     const ctx = this.ctx;
-    ctx.globalAlpha = broken ? 0.5 : 1;
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.arc(pose.x, pose.y, radius * pose.scale, 0, 7);
-    ctx.fill();
+    ctx.globalAlpha = (broken ? 0.5 : 1) * pose.alpha;
+    drawNoteDiamond(ctx, pose.x, pose.y, judgeHalfWidth * V10C.note.markerHalfWidthRatio, V10C.note.diamondOutline, color, pose.scale);
   }
 
   /**
@@ -904,56 +904,44 @@ export class Renderer10C implements GameRenderer {
     if (hero === null) return;
     const ctx = this.ctx;
     const b = V10C.bottom.hero;
-    const homeH = b.homeHeight;
-    const strikeH = b.strikeHeight;
-    const hb = H - b.baselineBottom;
     this.swing.t += dt;
     const holdSec = b.holdMs / 1000;
     const strike = this.images.strike();
-    const w1 = (homeH * hero.width) / hero.height;
     const cx = V10C.rail.cx;
-    if (!this.swing.any) {
-      ctx.drawImage(hero, cx - w1 / 2, hb - homeH, w1, homeH);
-      return;
-    }
-    const flip = this.swing.dir > 0; // 오른쪽 레인이면 좌우 반전(캐릭터가 레인 안쪽에 서도록)
-    const sw = strikeH * b.strikeAspect;
-    const fxe = flip ? 1 - b.hammerFx : b.hammerFx;
-    const tgt = { x: this.swing.tx - fxe * sw, y: this.swing.ty - b.hammerFy * strikeH, w: sw, h: strikeH };
-    const draw = (img: CanvasImageSource, x: number, y: number, w: number, h: number, mirror: boolean): void => {
+    const draw = (img: HTMLImageElement, pose: typeof b.home | typeof b.strike, x: number, mirror: boolean): void => {
+      const crop = heroCrop(img.naturalWidth, img.naturalHeight, pose);
       ctx.save();
-      if (mirror) {
-        ctx.translate(x + w / 2, 0);
-        ctx.scale(-1, 1);
-        ctx.drawImage(img, -w / 2, y, w, h);
-      } else ctx.drawImage(img, x, y, w, h);
+      ctx.translate(x, 0);
+      if (mirror) ctx.scale(-1, 1);
+      ctx.drawImage(img, 0, 0, img.naturalWidth, crop.sourceHeight, -crop.width * pose.waistX, crop.top, crop.width, crop.height);
       ctx.restore();
     };
+
+    if (!this.swing.any) {
+      draw(hero, b.home, cx, false);
+      return;
+    }
+    const flip = this.swing.dir > 0;
+    const strikeWidth = strike === null ? 0 : heroCrop(strike.naturalWidth, strike.naturalHeight, b.strike).width;
+    const targetX = strikeWaistX(this.swing.tx, strikeWidth, flip);
     if (b.stay) {
-      // 친 자리에 대기: 타격 자세를 잠깐 유지한 뒤 그 자리에서 준비 자세
-      if (this.swing.t < holdSec && strike !== null) {
-        draw(strike, tgt.x, tgt.y, tgt.w, tgt.h, flip);
-        return;
-      }
-      const bodyX = flip ? tgt.x + tgt.w - 0.58 * tgt.w : tgt.x + 0.58 * tgt.w;
-      const feetY = tgt.y + tgt.h;
-      draw(hero, bodyX - w1 / 2, feetY - homeH, w1, homeH, flip);
+      // 타격과 준비 자세가 같은 허리 위치를 공유한다.
+      if (this.swing.t < holdSec && strike !== null) draw(strike, b.strike, targetX, flip);
+      else draw(hero, b.home, targetX, flip);
       return;
     }
     // 가운데로 복귀
     const total = holdSec + b.returnMs / 1000;
     if (!(this.swing.t < total && strike !== null)) {
-      ctx.drawImage(hero, cx - w1 / 2, hb - homeH, w1, homeH);
+      draw(hero, b.home, cx, false);
       return;
     }
-    const hw = homeH * b.strikeAspect;
-    const home = { x: cx - hw * 0.58, y: hb - homeH, w: hw, h: homeH };
     let mix = 1;
     if (this.swing.t >= holdSec) {
       const r = Math.min(1, (this.swing.t - holdSec) / Math.max(0.001, b.returnMs / 1000));
       mix = 1 - r * r * (3 - 2 * r);
     }
-    draw(strike, home.x + (tgt.x - home.x) * mix, home.y + (tgt.y - home.y) * mix, home.w + (tgt.w - home.w) * mix, home.h + (tgt.h - home.h) * mix, flip);
+    draw(strike, b.strike, cx + (targetX - cx) * mix, flip);
   }
 
   // ---------- 글자·HUD ----------

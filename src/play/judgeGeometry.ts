@@ -10,3 +10,8 @@ type Point = readonly [number, number];
 export function diamondVertices(x: number, y: number, halfWidth: number, halfHeight: number): readonly [Point, Point, Point, Point] {
   return [[x, y - halfHeight], [x + halfWidth, y], [x, y + halfHeight], [x - halfWidth, y]];
 }
+
+/** 채움과 흰 윤곽의 가로 반폭을 같은 원근 배율로 계산한다. */
+export function noteDiamondRadii(halfWidth: number, outline: number, scale: number = 1) {
+  return { fill: halfWidth * scale, outline: (halfWidth + outline) * scale };
+}

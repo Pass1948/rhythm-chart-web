@@ -4,6 +4,7 @@
 import type { JudgeShape } from '../play/judgeGeometry';
 
 export const V10C_VIEW = { width: 720, height: 1280 } as const;
+const judgeY = V10C_VIEW.height - 100;
 
 export const V10C = {
   // ---- 레일 기하 ----
@@ -16,15 +17,15 @@ export const V10C = {
     baseWidth: 217,
     slope: 0.445,
     /** 2·4레인 공통 판정 중심 높이 */
-    judgeY: 1000,
-    bottomY: 1280,
+    judgeY,
+    bottomY: V10C_VIEW.height,
     /** 기준선 시작 투명도(1 − 90%), 경계 부드럽게 */
     fadeA: 0.1,
     soft: 300,
     dividers: true,
   },
   judgeShape: 'diamond' as JudgeShape,
-  judgeCircle: { radius4: 58, radius2: 70, lineWidth: 5, innerRatio: 0.48, labelOffset: 24 },
+  judgeCircle: { radius4: 58, radius2: 70, lineWidth: 5, innerRatio: 0.48, labelOffset: 24, labelFontPx: 22 },
   // ---- 노트 ----
   note: {
     /** 노트 이동 시간 기본값(ms). 설정 fallTimeMs10c 의 기본값이 이것 */
@@ -37,8 +38,11 @@ export const V10C = {
     scaleMin: 0.32,
     scaleGain: 0.68,
     scalePower: 1.2,
-    /** 판정원 반지름에 곱하는 노트 반지름 비율 */
-    radiusRatio: 0.85,
+    /** 판정 표시 반폭에 곱하는 단타·끝점 마름모의 크기 비율 */
+    tapHalfWidthRatio: 0.85,
+    markerHalfWidthRatio: 0.5,
+    centerRatio: 0.34,
+    diamondOutline: 4,
     /** 놓친 노트가 판정선을 지나 떨어지는 진행도 한계 */
     missFallTo: 1.7,
     simultaneous: { line: true, differentColor: true, color: '#4de8bd', width: 6 },
@@ -81,7 +85,15 @@ export const V10C = {
   bottom: {
     judgeText: { size: 26, lifeMs: 350, onePerLane: true },
     ghost: { on: false, ms: 140, opacityPercent: 40 },
-    hero: { stay: true, homeHeight: 200, strikeHeight: 200, holdMs: 160, returnMs: 60, baselineBottom: 50, strikeAspect: 0.977778, hammerFx: 0.13, hammerFy: 0.4 },
+    hero: {
+      stay: true,
+      waistGap: 16,
+      home: { height: 156, waistX: 0.60, waistY: 0.66 },
+      strike: { height: 156, waistX: 0.58, waistY: 0.69 },
+      hammerX: 0.13,
+      holdMs: 160,
+      returnMs: 60,
+    },
   },
   colors: { pink: '#ff2e93', mint: '#4de8bd', cream: '#fff1c9', difficulty: { EASY: '#4de8bd', NORMAL: '#ffd23d', HARD: '#ff3b5c' } as Record<string, string> },
   judgeColors: { perfect: '#fff6ee', great: '#4de8bd', good: '#fff1c9', bad: '#9a8aa0', miss: '#9a8aa0' } as Record<string, string>,

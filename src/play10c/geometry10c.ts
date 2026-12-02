@@ -1,5 +1,6 @@
 // 새 플레이 화면 10-C의 레일과 노트 위치 계산 (순수 함수, 그리기 없음).
 import { V10C, V10C_VIEW } from './config10c';
+import { judgeHeightRatio } from '../play/judgeGeometry';
 
 const R = V10C.rail;
 
@@ -22,6 +23,24 @@ export function laneX(lane: number, y: number, laneCount: number): number {
 /** 판정 표시의 가로 반폭 */
 export function judgeRadius(laneCount: number): number {
   return laneCount === 4 ? V10C.judgeCircle.radius4 : V10C.judgeCircle.radius2;
+}
+
+export function judgeKeyLabelY(laneCount: number): number {
+  return R.judgeY + judgeRadius(laneCount) * judgeHeightRatio(V10C.judgeShape) + V10C.judgeCircle.labelOffset;
+}
+
+/** 원본 이미지와 배치된 상반신이 허리까지 차지하는 영역. */
+export function heroCrop(imageWidth: number, imageHeight: number, pose: { height: number; waistY: number }) {
+  const sourceHeight = imageHeight * pose.waistY;
+  const width = pose.height * imageWidth / imageHeight;
+  const height = pose.height * pose.waistY;
+  return { sourceHeight, width, height, top: R.judgeY + V10C.bottom.hero.waistGap - height };
+}
+
+/** 좌우 반전한 타격 이미지에서도 망치의 x를 판정 중심에 맞춘다. */
+export function strikeWaistX(judgeX: number, imageWidth: number, mirror: boolean): number {
+  const { strike, hammerX } = V10C.bottom.hero;
+  return judgeX + (mirror ? -1 : 1) * (strike.waistX - hammerX) * imageWidth;
 }
 
 /** 판정 표시의 가운데 좌표. 모든 레인은 같은 높이에서 레일을 등분한다. */

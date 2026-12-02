@@ -5,7 +5,7 @@ import type { ChartNote } from './core/chart/types';
 import { EFFECT_CONFIG } from './effectConfig';
 import { EffectsRenderer } from './effectsRenderer';
 import type { EffectLevel } from './effectConfig';
-import { judgeHeightRatio } from './judgeGeometry';
+import { diamondVertices, judgeHeightRatio, noteDiamondRadii } from './judgeGeometry';
 import { NOTE_STATE, fillBarRange, fillNoteSpan, isTapVisible, type BarRange, type NoteSpan, type VisibleNotes } from './noteLayout';
 import { PLAY_CONFIG, PLAY_VIEW } from './playConfig';
 import { CAPSULE_ROWS, CAP_SEGMENTS, createCapsuleRows, fillCapsuleRows, fillQuadRows, type CapsuleInput } from './capsuleGeometry';
@@ -85,11 +85,17 @@ class DynamicBar {
   }
 }
 
-/** 노트 그림 한 벌 (단타 원 3겹 + 막대 외곽선·막대). 풀에 미리 만들어 둔다. */
+interface NoteDiamond {
+  outline: THREE.Mesh;
+  fill: THREE.Mesh;
+}
+
+/** 단타·막대와 롱노트 마커용 메시를 풀에서 재사용한다. */
 interface NoteSlot {
-  tapOutline: THREE.Mesh;
-  tapBody: THREE.Mesh;
+  tap: NoteDiamond;
   tapCenter: THREE.Mesh;
+  markers: NoteDiamond[];
+  markerCount: number;
   barOutline: DynamicBar;
   bar: DynamicBar;
   slideOutline?: SlideRibbon;
@@ -174,6 +180,9 @@ export class PlayRenderer {
   private readonly span: NoteSpan = { head: 0, tail: 0 };
   private readonly range: BarRange = { top: 0, bottom: 0 };
   private readonly disposables: Array<{ dispose(): void }> = [];
+  private readonly diamondGeometry = new THREE.ShapeGeometry(new THREE.Shape(
+    diamondVertices(0, 0, 1, judgeHeightRatio('diamond')).map(([x, y]) => new THREE.Vector2(x, -y)),
+  ));
   /** 피버 때 색이 바뀌는 레일 가장자리 선 재질 */
   private readonly edgeMaterials: THREE.MeshBasicMaterial[] = [];
   private readonly judgeCircles: JudgeCircle[] = [];
@@ -182,6 +191,7 @@ export class PlayRenderer {
   private readonly glowColor = new THREE.Color(EFFECT_CONFIG.fever.glowColor);
 
   private readonly blackMat: THREE.MeshBasicMaterial;
+  private readonly whiteMat: THREE.MeshBasicMaterial;
   private readonly pinkMat: THREE.MeshBasicMaterial;
   private readonly creamMat: THREE.MeshBasicMaterial;
   private readonly mintMat: THREE.MeshBasicMaterial;
@@ -221,6 +231,7 @@ export class PlayRenderer {
       return m;
     };
     this.blackMat = material(colors.black);
+    this.whiteMat = material(colors.white);
     this.pinkMat = material(colors.pink);
     this.creamMat = material(colors.cream);
     this.mintMat = material(colors.mint);
@@ -377,39 +388,69 @@ export class PlayRenderer {
 
   /** 노트 그림 풀을 미리 만든다. */
   private buildPool(count: number): void {
-    const circle = new THREE.CircleGeometry(1, CIRCLE_SEGMENTS);
-    this.disposables.push(circle);
+    this.disposables.push(this.diamondGeometry);
     for (let i = 0; i < count; i += 1) {
-      const makeCircle = (material: THREE.Material, order: number): THREE.Mesh => {
-        const mesh = new THREE.Mesh(circle, material);
-        mesh.renderOrder = order;
-        mesh.visible = false;
-        this.scene.add(mesh);
-        return mesh;
-      };
       const barOutline = new DynamicBar(this.blackMat, ORDER.barOutline);
       const bar = new DynamicBar(this.mintMat, ORDER.bar);
       this.scene.add(barOutline.mesh, bar.mesh);
       this.disposables.push(barOutline.geometry, bar.geometry);
       this.slots.push({
-        tapOutline: makeCircle(this.blackMat, ORDER.tapOutline),
-        tapBody: makeCircle(this.pinkMat, ORDER.tapBody),
-        tapCenter: makeCircle(this.creamMat, ORDER.tapCenter),
+        tap: this.makeDiamond(this.pinkMat),
+        tapCenter: this.makeDiamondMesh(this.creamMat, ORDER.tapCenter),
+        markers: [],
+        markerCount: 0,
         barOutline,
         bar,
       });
     }
   }
 
+  private makeDiamondMesh(material: THREE.Material, order: number): THREE.Mesh {
+    const mesh = new THREE.Mesh(this.diamondGeometry, material);
+    mesh.renderOrder = order;
+    mesh.visible = false;
+    this.scene.add(mesh);
+    return mesh;
+  }
+
+  private makeDiamond(fill: THREE.Material): NoteDiamond {
+    return { outline: this.makeDiamondMesh(this.whiteMat, ORDER.tapOutline), fill: this.makeDiamondMesh(fill, ORDER.tapBody) };
+  }
+
   /** 그림 한 벌을 숨긴다. */
   private hideSlot(slot: NoteSlot): void {
-    slot.tapOutline.visible = false;
-    slot.tapBody.visible = false;
+    slot.tap.outline.visible = false;
+    slot.tap.fill.visible = false;
     slot.tapCenter.visible = false;
+    for (let i = 0; i < slot.markerCount; i += 1) {
+      const marker = slot.markers[i]!;
+      marker.outline.visible = false;
+      marker.fill.visible = false;
+    }
+    slot.markerCount = 0;
     slot.barOutline.mesh.visible = false;
     slot.bar.mesh.visible = false;
     if (slot.slide !== undefined) slot.slide.mesh.visible = false;
     if (slot.slideOutline !== undefined) slot.slideOutline.mesh.visible = false;
+  }
+
+  private placeDiamond(diamond: NoteDiamond, x: number, y: number, halfWidth: number, scale: number): number {
+    const radii = noteDiamondRadii(halfWidth, noteStyle.diamondOutline, scale);
+    diamond.outline.position.set(x, y, 0);
+    diamond.outline.scale.setScalar(radii.outline);
+    diamond.outline.visible = true;
+    diamond.fill.position.set(x, y, 0);
+    diamond.fill.scale.setScalar(radii.fill);
+    diamond.fill.visible = true;
+    return radii.fill;
+  }
+
+  private placeHoldMarker(slot: NoteSlot, x: number, worldY: number, scale: number, material: THREE.Material): void {
+    const i = slot.markerCount;
+    const marker = slot.markers[i] ?? (slot.markers[i] = this.makeDiamond(material));
+    slot.markerCount += 1;
+    marker.fill.material = material;
+    this.placeDiamond(marker, x, worldY, noteStyle.holdMarkerHalfWidth, scale);
   }
 
   /** 단타 그림을 놓는다. */
@@ -418,22 +459,14 @@ export class PlayRenderer {
     const s = scaleAt(shape, head);
     const x = laneCenterX(shape, note.lane as number, head, this.laneCount);
     const y = PLAY_VIEW.height - yAt(shape, head);
-    const radius = noteStyle.tapRadius * s;
-    const outlineRadius = radius + noteStyle.tapOutline * s;
-    slot.tapOutline.position.set(x, y, 0);
-    slot.tapOutline.scale.set(outlineRadius, outlineRadius, 1);
-    slot.tapBody.position.set(x, y, 0);
-    slot.tapBody.scale.set(radius, radius, 1);
-    const center = radius * noteStyle.tapCenterRatio;
+    const halfWidth = this.placeDiamond(slot.tap, x, y, noteStyle.tapHalfWidth, s);
     slot.tapCenter.position.set(x, y, 0);
-    slot.tapCenter.scale.set(center, center, 1);
-    slot.tapOutline.visible = true;
-    slot.tapBody.visible = true;
+    slot.tapCenter.scale.setScalar(halfWidth * noteStyle.tapCenterRatio);
     slot.tapCenter.visible = true;
   }
 
   /**
-   * 롱노트를 둥근 긴 막대(캡슐)로 놓는다. 머리 쪽 지름은 단타 원과 같고(원근 반영), 외곽선도 같은 모양으로 두른다.
+   * 롱노트를 둥근 긴 막대(캡슐)로 놓고 머리·꼬리에 마름모를 그린다.
    * 꼬리가 레일 맨 위 밖이거나 머리가 레일 끝 아래로 지나갔으면 그쪽 끝은 반원 없이 평평하게 잘린다.
    */
   private placeCapsule(slot: NoteSlot, note: ChartNote, state: number, top: number, bottom: number): void {
@@ -443,15 +476,17 @@ export class PlayRenderer {
     const broken = state === NOTE_STATE.broken;
     const capTop = this.span.tail >= 0;
     const capBottom = attached || this.span.head <= shape.bottomProgress;
-    const topR = noteStyle.tapRadius * scaleAt(shape, top);
-    const bottomR = noteStyle.tapRadius * scaleAt(shape, bottom);
+    const topScale = scaleAt(shape, top);
+    const bottomScale = scaleAt(shape, bottom);
+    const topR = noteStyle.holdRadius * topScale;
+    const bottomR = noteStyle.holdRadius * bottomScale;
     const topY = yAt(shape, top);
     const bottomY = yAt(shape, bottom);
     const topX = laneCenterX(shape, lane, top, this.laneCount);
     const bottomX = laneCenterX(shape, lane, bottom, this.laneCount);
     const outline = noteStyle.barOutline;
-    const outlineTop = outline * scaleAt(shape, top);
-    const outlineBottom = outline * scaleAt(shape, bottom);
+    const outlineTop = outline * topScale;
+    const outlineBottom = outline * bottomScale;
     slot.barOutline.mesh.material = broken ? this.grayOutlineMat : this.blackMat;
     slot.barOutline.setCapsule({
       topX,
@@ -463,9 +498,12 @@ export class PlayRenderer {
       bottomR: bottomR + outlineBottom,
       capBottom,
     });
-    slot.bar.mesh.material = broken ? this.grayMat : this.mintMat;
+    const fill = broken ? this.grayMat : this.mintMat;
+    slot.bar.mesh.material = fill;
     const body: CapsuleInput = { topX, topY, topR, capTop, bottomX, bottomY, bottomR, capBottom };
     slot.bar.setCapsule(body);
+    if (capTop) this.placeHoldMarker(slot, topX, PLAY_VIEW.height - topY, topScale, fill);
+    if (capBottom) this.placeHoldMarker(slot, bottomX, PLAY_VIEW.height - bottomY, bottomScale, fill);
   }
 
   private placeSlide(slot: NoteSlot, note: ChartNote, state: number, nowMs: number, fallTimeMs: number): void {
@@ -487,11 +525,15 @@ export class PlayRenderer {
           scale: scaleAt(this.shape, progress), alpha: 1,
         };
       });
-      return { ...pose, round: Boolean(sample.joint || sample.cap) };
+      return { ...pose, round: Boolean(sample.joint || sample.cap), marker: sample.cap || sample.arrival };
     });
     const broken = state === NOTE_STATE.broken;
-    slot.slideOutline.draw(points, broken ? this.grayOutlineMat : this.blackMat, noteStyle.tapRadius + noteStyle.barOutline);
-    slot.slide.draw(points, broken ? this.grayMat : this.mintMat, noteStyle.tapRadius);
+    const fill = broken ? this.grayMat : this.mintMat;
+    slot.slideOutline.draw(points, broken ? this.grayOutlineMat : this.blackMat, noteStyle.holdRadius + noteStyle.barOutline);
+    slot.slide.draw(points, fill, noteStyle.holdRadius);
+    for (const point of points) {
+      if (point.marker) this.placeHoldMarker(slot, point.x, point.y, point.scale, fill);
+    }
   }
 
   /** 롱노트·연타 막대를 놓는다. 연타이면 막대 위 글자 위치를 기록한다. */

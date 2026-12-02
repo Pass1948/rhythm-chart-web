@@ -7,13 +7,14 @@ import { buildUnityData, UNITY_FORMAT_4KEY_SLIDE } from '../../core/chartIo.ts';
 import { holdTickIntervalMs, JudgeEngine } from '../../play/core/rules/judge/judgeEngine';
 import { SLIDE_JUDGE } from '../../play/core/rules/judge/slideJudge';
 import { LaneHoldCounter, PointerLaneTracker } from '../../play/inputMapper';
-import { traceJudgeTarget } from '../../play/judgeCanvas';
+import { drawNoteDiamond, traceJudgeTarget } from '../../play/judgeCanvas';
 import { PLAY_CONFIG } from '../../play/playConfig';
+import { editorTestLayout, noteProgress } from '../../play/railGeometry';
 import { slidePath } from '../../play/slidePath';
 import { AudioEngine } from './audio.js';
 import { isLong, noteEnd } from './edit_rules.js';
 import { judgeBurst, judgeHold, judgeTap } from './judge_rules.js';
-import { COLORS, drawBurst, drawHold, drawTap } from './shapes.js';
+import { COLORS, drawBurst, drawHold } from './shapes.js';
 import { theme } from './theme.js';
 import { initThemeMode } from './theme_mode.js';
 import { BpmMap } from './timing.js';
@@ -532,9 +533,8 @@ function frame() {
   ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = COLORS.bg;
   ctx.fillRect(0, 0, w, h);
-  const laneW = w / km;
-  const lineY = h - 90;
-  const yOf = (ms) => lineY - ((ms - pos) / leadMs()) * (lineY - 10);
+  const { laneWidth: laneW, spawnY, judgeY: lineY, keyLabelY, judgeRadius, noteRadius } = editorTestLayout(w, h, km);
+  const yOf = (ms) => spawnY + noteProgress(ms, pos, 0, leadMs()) * (lineY - spawnY);
   for (let l = 0; l < km; l++) {
     ctx.fillStyle = held[l] ? theme.laneHeld : l % 2 ? COLORS.laneB : COLORS.laneA;
     ctx.fillRect(l * laneW, 0, laneW - 1, h);
@@ -546,10 +546,9 @@ function frame() {
   ctx.lineTo(w, lineY);
   ctx.stroke();
   const { judgeShape, judgeCircle, editorTest } = PLAY_CONFIG;
-  const radius = Math.min(editorTest.judgeRadiusMax, laneW * editorTest.judgeRadiusLaneRatio);
   for (let lane = 0; lane < km; lane++) {
     const x = laneW * (lane + 0.5);
-    traceJudgeTarget(ctx, judgeShape, x, lineY, radius);
+    traceJudgeTarget(ctx, judgeShape, x, lineY, judgeRadius);
     ctx.save();
     if (held[lane]) {
       ctx.fillStyle = theme.playhead;
@@ -563,6 +562,7 @@ function frame() {
     ctx.stroke();
     ctx.restore();
   }
+  const markerRadius = noteRadius * editorTest.markerRadiusRatio;
   for (const it of items) {
     if (it.state === 'done' && it.grade !== 'miss' && !isLong(it.note)) continue;
     if (it.endMs < pos - 300 || it.startMs > pos + leadMs()) continue;
@@ -572,25 +572,32 @@ function frame() {
     const y1 = yOf(it.endMs);
     ctx.globalAlpha = it.state === 'done' ? 0.35 : 1;
     if (it.slide) {
-      if (!it.excluded && (it.state !== 'done' || it.grade === 'miss')) drawSlide(it, pos, laneW, yOf);
-    } else if (n.type === 'tap') drawTap(ctx, cx, y0, Math.min(16, laneW * 0.1), false);
-    else if (n.type === 'hold') drawHold(ctx, cx, y0, y1, laneW * 0.5, false);
-    else drawBurst(ctx, cx, y0, y1, w - 16, Math.max(0, n.count - it.presses.length), false); // 숫자 = 남은 횟수
+      if (!it.excluded && (it.state !== 'done' || it.grade === 'miss')) drawSlide(it, pos, laneW, yOf, markerRadius);
+    } else if (n.type === 'tap') {
+      drawNoteDiamond(ctx, cx, y0, noteRadius, editorTest.diamondOutline, COLORS.tap);
+    } else if (n.type === 'hold') {
+      drawHold(ctx, cx, y0, y1, laneW * 0.5, false, false);
+      drawNoteDiamond(ctx, cx, y0, markerRadius, editorTest.diamondOutline, COLORS.holdLine);
+      drawNoteDiamond(ctx, cx, y1, markerRadius, editorTest.diamondOutline, COLORS.holdLine);
+    } else {
+      drawBurst(ctx, cx, y0, y1, w - 16, Math.max(0, n.count - it.presses.length), false); // 숫자 = 남은 횟수
+    }
     ctx.globalAlpha = 1;
   }
   ctx.fillStyle = theme.text;
   ctx.font = theme.font(12);
   ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
   if (km === 4) {
-    ['S', 'D', 'K', 'L'].forEach((label, l) => ctx.fillText(`${l + 1}레인 (${label})`, laneW * (l + 0.5), h - 20));
+    ['S', 'D', 'K', 'L'].forEach((label, l) => ctx.fillText(`${l + 1}레인 (${label})`, laneW * (l + 0.5), keyLabelY));
   } else {
-    ctx.fillText(`왼쪽 (${keyLabel(settings.key_left)})`, laneW * 0.5, h - 20);
-    ctx.fillText(`오른쪽 (${keyLabel(settings.key_right)})`, laneW * 1.5, h - 20);
+    ctx.fillText(`왼쪽 (${keyLabel(settings.key_left)})`, laneW * 0.5, keyLabelY);
+    ctx.fillText(`오른쪽 (${keyLabel(settings.key_right)})`, laneW * 1.5, keyLabelY);
   }
   requestAnimationFrame(frame);
 }
 
-function drawSlide(it, pos, laneW, yOf) {
+function drawSlide(it, pos, laneW, yOf, markerRadius) {
   const near = it.state === 'active' ? pos : pos - 300;
   const samples = slidePath(it.slide, near, pos + leadMs());
   if (samples.length < 2) return;
@@ -598,11 +605,13 @@ function drawSlide(it, pos, laneW, yOf) {
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.beginPath();
+  const markers = [];
   for (const [index, sample] of samples.entries()) {
     const x = laneW * (sample.fromLane + (sample.toLane - sample.fromLane) * sample.mix + 0.5);
     const y = yOf(sample.timeMs);
     if (index === 0) ctx.moveTo(x, y);
     else ctx.lineTo(x, y);
+    if (sample.cap || sample.arrival) markers.push({ x, y });
   }
   ctx.strokeStyle = COLORS.holdLine;
   ctx.lineWidth = laneW * 0.5 + 2;
@@ -610,6 +619,7 @@ function drawSlide(it, pos, laneW, yOf) {
   ctx.strokeStyle = COLORS.holdFill;
   ctx.lineWidth = laneW * 0.5;
   ctx.stroke();
+  for (const { x, y } of markers) drawNoteDiamond(ctx, x, y, markerRadius, PLAY_CONFIG.editorTest.diamondOutline, COLORS.holdLine);
   ctx.restore();
 }
 
