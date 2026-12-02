@@ -10,6 +10,7 @@ import { ANALYZE_MIN_MS, GENERATE_MIN_MS, ProgressTracker } from './progress_vie
 import { makeDemoFile } from '../../storage/demoSong.ts';
 import { confirmAndSave, confirmChartExport } from './export_ui.js';
 import { optionsFor } from './gen_options.js';
+import { planRegenerate } from './regen_plan.js';
 
 // 버튼 옆 진행 표시 상태 (계산은 progress_view.js, 그리기는 panels.js)
 export const TRACK = { analyze: new ProgressTracker({ minMs: ANALYZE_MIN_MS }), generate: new ProgressTracker({ minMs: GENERATE_MIN_MS }) };
@@ -304,19 +305,19 @@ export async function applyTiming(bpm, offsetMs) {
 // ---------- 노트 자동 생성 ----------
 
 export async function generate() {
-  if (!S.song) return status('먼저 곡을 열어 주세요.', 'warn');
+  const { song, chart } = S;
+  if (!song || !chart) return status('먼저 곡을 열어 주세요.', 'warn');
   if (!S.analysis) return status('먼저 분석을 해 주세요. [분석] 버튼을 누르면 박자와 소리가 시작되는 지점을 찾습니다.', 'warn');
-  if (notes().length && !confirm('기존 노트를 교체합니다. 계속할까요?\n(되돌리기 Ctrl+Z 로 복구할 수 있습니다)')) return;
   const diff = document.getElementById('difficulty').value;
   const settings = optionsFor(diff);
   const rules = {...thumbRules(diff), ...settings.rules};
   const read = id => document.getElementById(id).value;
   const body = {
-    song: S.song, difficulty: diff, grid_tolerance: read('gridTolerance'),
+    song, difficulty: diff, grid_tolerance: read('gridTolerance'),
     density_scale: Number(read('density')) / 55,
     rule_overrides: settings.rules, four_key_simultaneous: Number(read('fkSim')),
     hold_percent: rules.hold * [0, 0.4, 0.75, 1][Number(read('holdAmount'))],
-    bpm_map: S.chart.timing.bpm_map, audio_offset_ms: S.chart.song.audio_offset_ms || 0
+    bpm_map: chart.timing.bpm_map, audio_offset_ms: chart.song.audio_offset_ms || 0
   };
   if (read('rangeStart')) body.range_start_ms = Number(read('rangeStart')) * 1000;
   if (read('rangeEnd')) body.range_end_ms = Number(read('rangeEnd')) * 1000;
@@ -327,17 +328,32 @@ export async function generate() {
   try {
     status('노트를 만드는 중입니다…');
     const res = await api.generate(body);
-    const before = snapshot();
-    S.chart.difficulties = [res.difficulty];
-    S.diffIndex = 0;
-    S.chart.timing = res.chart.timing;
-    S.chart.song.audio_offset_ms = res.chart.song.audio_offset_ms;
-    S.chart.sections = [];
-    S.chart.meta = res.chart.meta;
-    applyKeyMode(S.chart, res.chart.keyMode === 4 ? 4 : 2); // 새로 만든 채보의 키 모드(2/4)와 레인 수
+    if (S.chart !== chart || S.song !== song) {
+      TRACK.generate.finish(now(), 'canceled', '채보가 바뀌었습니다');
+      return status('생성 중 열린 채보가 바뀌어 결과를 적용하지 않았습니다.', 'warn');
+    }
+    const plan = planRegenerate({ chart, targetName: diff, result: res });
+    if (!plan.ok) {
+      TRACK.generate.finish(now(), 'canceled', '생성을 중단했습니다');
+      return status(plan.reason, 'warn');
+    }
+    if (!confirm(`${plan.confirmText}\n계속할까요? (Ctrl+Z로 되돌릴 수 있습니다.)`)) {
+      TRACK.generate.finish(now(), 'canceled', '생성을 취소했습니다');
+      return status('노트 생성을 취소했습니다.');
+    }
+    const before = snapshot(true, diff);
+    chart.difficulties.splice(plan.targetIndex, plan.mode === 'replace' ? 1 : 0, res.difficulty);
+    S.diffIndex = plan.targetIndex;
+    if (!plan.preserveShared) {
+      chart.timing = res.chart.timing;
+      chart.song.audio_offset_ms = res.chart.song.audio_offset_ms;
+      chart.sections = [];
+      chart.meta = res.chart.meta;
+      applyKeyMode(chart, res.chart.keyMode === 4 ? 4 : 2);
+      rebuildTiming();
+    }
     syncKeyMode();
     S.selectedId = null;
-    rebuildTiming();
     S.gen = res;
     commit(before);
     emit('timing');

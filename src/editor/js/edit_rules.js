@@ -29,6 +29,10 @@ export function getKeyMode() {
 export function keyModeOf(chart) {
   return chart && chart.keyMode === 4 ? 4 : 2;
 }
+/** 열린 채보의 키 모드 배지 문구. 열린 채보가 없으면 빈 문자열이다. */
+export function keyBadgeText(chart) {
+  return chart ? `${keyModeOf(chart)} KEY` : '';
+}
 /** 레인 이름: 2키는 왼쪽/오른쪽, 4키는 1레인(S)~4레인(L) */
 export function laneText(lane, km = activeKeyMode) {
   if (lane === LANE_BOTH) return km === 4 ? '4레인 전체' : '양쪽';
@@ -181,6 +185,15 @@ export class History {
     this.undoStack.push(snapshot);
     if (this.undoStack.length > this.limit) this.undoStack.shift();
     this.redoStack = [];
+  }
+
+  // 기록을 옮기기 전에 복원할 스냅샷의 범위를 확인한다.
+  peekUndo() {
+    return this.undoStack.at(-1) ?? null;
+  }
+
+  peekRedo() {
+    return this.redoStack.at(-1) ?? null;
   }
 
   // current(지금 상태)를 다시하기 쪽에 넣고 직전 상태를 돌려준다. 없으면 null

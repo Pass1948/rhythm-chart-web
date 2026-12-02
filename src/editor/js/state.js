@@ -52,7 +52,7 @@ export function emit(name, data) {
 }
 
 export function notes() {
-  return S.chart ? S.chart.difficulties[S.diffIndex].notes : [];
+  return S.chart?.difficulties[S.diffIndex]?.notes ?? [];
 }
 
 export function setNotes(list) {
@@ -111,25 +111,50 @@ export function rebuildTiming(openingChart = false) {
   if (g && (openingChart || S.gridDiv !== 'tenth')) S.gridDiv = g;
 }
 
-// 되돌리기용 스냅샷: 노트와 타이밍을 모두 담는다
-export function snapshot() {
-  return JSON.stringify({
+// 일반 편집은 현재 난이도만, 재생성은 전체 난이도와 적용 대상을 JSON으로 복사한다.
+export function snapshot(full = false, target) {
+  const saved = {
     notes: notes(), timing: S.chart.timing, offset: S.chart.song.audio_offset_ms || 0, sections: S.chart.sections || [], keyMode: keyMode(),
+  };
+  if (!full) return JSON.stringify(saved);
+  return JSON.stringify({
+    ...saved, difficulties: S.chart.difficulties, diffIndex: S.diffIndex,
+    target: target ?? S.chart.difficulties[S.diffIndex]?.name, meta: S.chart.meta,
   });
 }
 
 export function restore(text) {
-  const s = JSON.parse(text);
+  restoreSnapshot(JSON.parse(text));
+}
+
+// 구형 기록은 편집 중인 난이도만 복원하고 전체 기록은 재생성 대상 난이도까지 복원한다.
+function restoreSnapshot(s, action = '복원했습니다') {
+  const full = Array.isArray(s.difficulties);
   const timingChanged = JSON.stringify(S.chart.timing) !== JSON.stringify(s.timing) ||
     (S.chart.song.audio_offset_ms || 0) !== s.offset;
-  setNotes(s.notes);
+  if (full) {
+    S.chart.difficulties = s.difficulties;
+    S.chart.meta = s.meta;
+    const targetIndex = s.difficulties.findIndex(({ name }) => name === s.target);
+    // 추가 작업을 되돌리면 대상이 사라지므로 추가 직전 선택으로 돌아간다.
+    S.diffIndex = targetIndex === -1 ? s.diffIndex : targetIndex;
+    S.selectedIds = [];
+  } else {
+    setNotes(s.notes);
+    S.selectedIds = S.selectedIds.filter((id) => notes().some((n) => n.id === id));
+  }
   S.chart.timing = s.timing;
   S.chart.song.audio_offset_ms = s.offset;
   S.chart.sections = s.sections;
   applyKeyMode(S.chart, s.keyMode === 4 ? 4 : 2); // 다시 만들기를 되돌리면 키 모드도 함께 돌아온다
   syncKeyMode();
   if (timingChanged) rebuildTiming();
-  S.selectedIds = S.selectedIds.filter((id) => notes().some((n) => n.id === id));
+  if (full) {
+    if (timingChanged) emit('timing');
+    const name = S.chart.difficulties[S.diffIndex]?.name;
+    const focus = name ? ` 현재 편집 난이도는 ${name}입니다.` : '';
+    status(`${s.target} 재생성을 ${action}.${focus}`);
+  }
 }
 
 // 편집을 하나 끝냈을 때 호출: before 는 편집 직전 snapshot()
@@ -140,18 +165,22 @@ export function commit(before) {
 }
 
 export function undo() {
-  const prev = S.history.undo(snapshot());
-  if (prev === null) return false;
-  restore(prev);
-  S.dirty = true;
-  emit('change');
-  return true;
+  return stepHistory(false);
 }
 
 export function redo() {
-  const next = S.history.redo(snapshot());
-  if (next === null) return false;
-  restore(next);
+  return stepHistory(true);
+}
+
+// 전체 기록을 옮길 때 반대편에도 동일한 재생성 대상을 담는다.
+function stepHistory(redoing) {
+  const next = redoing ? S.history.peekRedo() : S.history.peekUndo();
+  if (next === null || !S.chart) return false;
+  const saved = JSON.parse(next);
+  const current = snapshot(Array.isArray(saved.difficulties), saved.target);
+  if (redoing) S.history.redo(current);
+  else S.history.undo(current);
+  restoreSnapshot(saved, redoing ? '다시 적용했습니다' : '되돌렸습니다');
   S.dirty = true;
   emit('change');
   return true;

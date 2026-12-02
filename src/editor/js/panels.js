@@ -3,7 +3,7 @@ import {
   A, TRACK, applyTiming, cancelAnalyze, cancelPaste, copySelected, cutSelected, startPaste, togglePasteFlip, clearNotes, convertSelected, deleteSelected, exportChart, focusNote, generate, gridFitText, importFile, loadJson,
   nudgeSelected, openSong, repickSoon, runAnalyze, save, saveSongInfo, startDemo, swapSelectedLane, updateSelected,
 } from './actions.js';
-import { BURST_MAX, BURST_MIN, FOUR_KEY_LABELS, TYPE_NAMES, burstRate, clampBurstCount, healthStats, isBurstNote, isLong, laneText, noteEnd } from './edit_rules.js';
+import { BURST_MAX, BURST_MIN, FOUR_KEY_LABELS, TYPE_NAMES, burstRate, clampBurstCount, healthStats, isBurstNote, isLong, keyBadgeText, laneText, noteEnd } from './edit_rules.js';
 import { formatTime } from './vertical.js';
 import { renderHelp } from './help_rules.js';
 import { renderSlidePanel } from './slide_panel.js';
@@ -253,7 +253,16 @@ export function fillGenFields() {
   }
 }
 
+// 곡 로드와 채보 편집 이벤트를 따라 상단 배지를 갱신한다.
+function updateKeyBadge() {
+  const badge = $('keyModeBadge');
+  const text = keyBadgeText(S.chart);
+  badge.textContent = text;
+  badge.hidden = !text;
+}
+
 function renderSongHeader() {
+  updateKeyBadge();
   const name = S.chart ? (S.chart.song.title || S.song) : '';
   const nameEl = $('songName');
   nameEl.textContent = name || '곡을 열어 주세요';
