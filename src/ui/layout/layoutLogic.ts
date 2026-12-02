@@ -4,6 +4,9 @@
  * 아래 질의문(TAB_QUERY)은 layout.css 의 미디어 쿼리와 같은 글자여야 한다(CSS 와 자바스크립트가 같은 판단을 하도록).
  */
 import { fitStage, STAGE_VIEW, type StageFit } from '../../play/core/config/viewConfig';
+import { msOfY, verticalFraction, verticalGridHeight, type ViewSpan } from '../../editor/js/vertical_geometry';
+
+export { VERTICAL_PADDING, verticalFraction, type ViewSpan } from '../../editor/js/vertical_geometry';
 
 /** 화면 크기 기준 숫자(한 곳) */
 export const BREAKPOINTS = { sm: 640, pc: 1024, landscapeMaxWidth: 1023, shortHeight: 500 } as const;
@@ -40,17 +43,8 @@ export function isPhoneLandscape(width: number, height: number): boolean {
 
 // ---------------------------------------------------------------- 세로 편집기 손가락 조작 계산
 
-/** 세로 편집기가 보는 구간 */
-export interface ViewSpan {
-  start: number;
-  span: number;
-}
-
 /** 보는 구간의 길이 한계(ms). 마우스 휠 확대(vertical.js)와 같은 값 */
 export const VIEW_SPAN_LIMITS = { min: 1500, max: 40000 } as const;
-
-/** 위·아래 여백(vertical.js 의 PAD_TOP + PAD_BOTTOM) */
-export const VERTICAL_PADDING = 14 + 22;
 
 /** 구간 길이를 한계 안으로 */
 export function clampSpan(span: number): number {
@@ -62,7 +56,7 @@ export function clampSpan(span: number): number {
  * 손가락을 아래로 끌면(dy>0) 더 나중(위쪽) 구간이 보인다.
  */
 export function dragScroll(startAtDown: number, span: number, dy: number, canvasHeight: number): number {
-  const plot = Math.max(1, canvasHeight - VERTICAL_PADDING);
+  const plot = Math.max(1, verticalGridHeight(canvasHeight));
   return startAtDown + (dy / plot) * span;
 }
 
@@ -78,14 +72,7 @@ export interface PinchAnchor {
 
 /** 핀치를 시작할 때의 기준을 잡는다 */
 export function startPinch(view: ViewSpan, midY: number, canvasHeight: number, dist: number): PinchAnchor {
-  const t = verticalFraction(midY, canvasHeight);
-  return { anchorMs: view.start + t * view.span, spanStart: view.span, distStart: Math.max(1, dist) };
-}
-
-/** 화면 y 위치가 캔버스 아래(0)에서 위(1) 사이 어디인지 */
-export function verticalFraction(y: number, canvasHeight: number): number {
-  const plot = Math.max(1, canvasHeight - VERTICAL_PADDING);
-  return (canvasHeight - 22 - y) / plot;
+  return { anchorMs: msOfY(midY, view, canvasHeight), spanStart: view.span, distStart: Math.max(1, dist) };
 }
 
 /**

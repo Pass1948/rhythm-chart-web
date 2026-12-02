@@ -1,6 +1,7 @@
 // 반응형 배치 계산과 마크업의 탭 소속을 확인한다.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { isInGridY, msOfY, yOfMs } from '../src/editor/js/vertical_geometry';
 import { actionOnMove, clampSpan, computePlayLayout, dragScroll, layoutModeOf, pinchView, startPinch, isPhoneLandscape, TAB_CARDS } from '../src/ui/layout/layoutLogic';
 
 describe('편집기 탭의 카드 구성', () => {
@@ -47,12 +48,17 @@ describe('손가락 조작 계산', () => {
     const view = { start: 1000, span: 6000 };
     const a = startPinch(view, 150, 400, 100);
     const next = pinchView(a, 250, 150, 400);
-    const t = (400 - 22 - 150) / (400 - 36);
+    const t = (400 - 22 - 150) / (400 - 46);
     expect(next.start + t * next.span).toBeCloseTo(a.anchorMs, 5);
+  });
+  it('핀치의 시간 범위는 라벨 띠 바로 아래에서 시작한다', () => {
+    const view = { start: 1000, span: 6000 };
+    expect(startPinch(view, 24, 400, 100).anchorMs).toBe(7000);
+    expect(startPinch(view, 378, 400, 100).anchorMs).toBe(1000);
   });
   it('한 손가락 스크롤은 손가락 밑 시각을 유지한다', () => {
     expect(dragScroll(1000, 6000, 0, 400)).toBe(1000);
-    expect(dragScroll(1000, 6000, 36, 436)).toBeCloseTo(1000 + (36 / 400) * 6000, 5);
+    expect(dragScroll(1000, 6000, 36, 446)).toBeCloseTo(1000 + (36 / 400) * 6000, 5);
   });
   it('도구에 따라 한 손가락 끌기 동작이 다르다', () => {
     expect(actionOnMove('select', false)).toBe('scroll');
@@ -60,6 +66,19 @@ describe('손가락 조작 계산', () => {
     expect(actionOnMove('hold', false)).toBe('drag-create');
     expect(actionOnMove('burst', false)).toBe('drag-create');
     expect(actionOnMove('select', true)).toBe('paste-preview');
+  });
+});
+
+describe('세로 편집기 그리드 좌표', () => {
+  it('시간과 y가 왕복하고 라벨 띠 바로 아래부터 노트 편집이 가능하다', () => {
+    const view = { start: -500, span: 6000 };
+    const height = 400;
+    expect(yOfMs(5500, view, height)).toBe(24);
+    expect(yOfMs(-500, view, height)).toBe(378);
+    expect(msOfY(yOfMs(1321.5, view, height), view, height)).toBeCloseTo(1321.5);
+    expect(isInGridY(23.99, height)).toBe(false);
+    expect(isInGridY(24, height)).toBe(true);
+    expect(isInGridY(378.01, height)).toBe(false);
   });
 });
 

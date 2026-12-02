@@ -9,6 +9,7 @@
  * 편집·판정 규칙(editor/js)은 고치지 않는다: 원본 VerticalEditor 의 onDown/onMove/onUp 에 같은 모양의 값을 넘겨 부르기만 한다.
  */
 import { actionOnMove, distanceOf, dragScroll, pinchView, startPinch, TOUCH_CONFIG, type PinchAnchor } from './layoutLogic';
+import { PAD_TOP } from '../../editor/js/vertical_geometry';
 
 /** 원본 편집기 모듈에서 쓰는 부분(타입 검사 대상이 아니라서 필요한 모양만 적는다) */
 interface EditorState {
@@ -226,6 +227,7 @@ export async function initTouchEdit(isTouchLayout: () => boolean): Promise<Touch
     const v = vertical();
     if (!v) return;
     const p = localPoint(e);
+    if (p.y < PAD_TOP) return; // 라벨에서 시작한 터치는 붙여넣기 드래그에도 쓰지 않는다.
     fingers.set(e.pointerId, { id: e.pointerId, x0: p.x, y0: p.y, x: p.x, y: p.y });
     try {
       canvas.setPointerCapture(e.pointerId);

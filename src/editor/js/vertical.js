@@ -12,10 +12,9 @@ import { pasteLayout, tryPaste } from './edit_rules.js';
 import { confirmPaste } from './actions.js';
 import { addTapAt, applyDragPatch, applyGroupMove, createDrag, finishCreateNote, movePatch, resizeEndPatch, resizeStartPatch } from './note_ops.js';
 import { S, commit, durationMs, emit, keyMode, on, gridStep, maxTick, notes, select, setNotes, setSelection, snapshot, status } from './state.js';
+import { PAD_TOP, PAD_BOTTOM, isInGridY, msOfY, verticalGridHeight, yOfMs } from './vertical_geometry.ts';
 
 const GUTTER = 62; // 왼쪽 시간·마디 번호 영역
-const PAD_TOP = 14;
-const PAD_BOTTOM = 22;
 const HANDLE = 7; // 끝단 손잡이 판정 폭(px)
 const RES_BEAT = 960; // 1박 = 960 tick
 
@@ -31,7 +30,7 @@ export class VerticalEditor {
     this.h = 0;
     this.slidePoints = new SlideTimelinePoints(canvas, {
       path: (note) => this.slidePath(note),
-      contains: (x, y) => x >= GUTTER && x <= this.right && y >= PAD_TOP && y <= this.h - PAD_BOTTOM,
+      contains: (x, y) => this.contains(x, y),
       axes: (x, y) => ({ time: y, lane: x }),
       tickAt: (y) => this.tickOfY(y),
       laneAt: (x) => this.laneOfX(x),
@@ -68,11 +67,11 @@ export class VerticalEditor {
 
   // ---------- 좌표 변환 ----------
   yOfMs(ms) {
-    return this.h - PAD_BOTTOM - ((ms - S.view.start) / S.view.span) * (this.h - PAD_TOP - PAD_BOTTOM);
+    return yOfMs(ms, S.view, this.h);
   }
 
   msOfY(y) {
-    return S.view.start + ((this.h - PAD_BOTTOM - y) / (this.h - PAD_TOP - PAD_BOTTOM)) * S.view.span;
+    return msOfY(y, S.view, this.h);
   }
 
   yOfTick(tick) {
@@ -91,6 +90,10 @@ export class VerticalEditor {
   // 레인이 끝나는 x (오른쪽에 파형 띠가 있으면 그 앞)
   get right() {
     return this.w - (this.stripW ? this.stripW + 4 : 0);
+  }
+
+  contains(x, y) {
+    return x >= GUTTER && x <= this.right && isInGridY(y, this.h);
   }
 
   // 레인 수 (2키 2 / 4키 4)
@@ -169,12 +172,7 @@ export class VerticalEditor {
   }
 
   drawSlide(c, path, n, selected, pasteColor, display) {
-    c.save();
-    c.beginPath();
-    c.rect(GUTTER, PAD_TOP, this.right - GUTTER, this.h - PAD_TOP - PAD_BOTTOM);
-    c.clip();
     drawSlideHold(c, path, Math.max(5, Math.min(12, this.barWidth(n) / 3)), selected, pasteColor, display);
-    c.restore();
   }
 
   // 노트 하나를 모양 설정에 맞게 그린다 (g = noteGeom 결과)
@@ -196,16 +194,17 @@ export class VerticalEditor {
 
   // 마우스 아래 노트와 부위(body / top=끝, bottom=시작)
   hitTest(x, y) {
+    if (!this.contains(x, y)) return null;
     const list = notes();
     for (let i = list.length - 1; i >= 0; i--) {
       const n = list[i];
       const g = this.noteGeom(n);
       const path = this.slidePath(n);
-      if (path && y >= PAD_TOP && y <= this.h - PAD_BOTTOM) {
+      if (path) {
         const part = hitSlide(path, x, y, 8, HANDLE);
         if (part) return { note: n, part: part === 'end' ? 'top' : part === 'start' ? 'bottom' : part };
+        continue;
       }
-      if (path) continue;
       if (n.type !== 'burst' && n.lane !== this.laneOfX(x)) continue;
       if (n.type === 'tap') {
         if (tapHit(S.shape, x - g.cx, y - g.y0, this.laneW, S.view.span)) return { note: n, part: 'body' };
@@ -231,18 +230,24 @@ export class VerticalEditor {
 
   // ---------- 마우스 조작 ----------
   onDown(e) {
-    if (e.button !== 0 || !S.chart || this.drag) return;
+    if (e.button !== 0 || !S.chart || this.drag || e.offsetY < PAD_TOP) return;
     if (this.slidePoints.start(e)) return;
     const x = e.offsetX;
     const y = e.offsetY;
-    if (S.paste && this.laneOfX(x) >= 0) {
+    if (x < GUTTER || x > this.right) {
+      this.slidePoints.clearPending();
+      this.hooks.seek(this.msOfY(y)); // 왼쪽 시간 눈금(또는 오른쪽 파형 띠): 재생 위치 이동
+      return;
+    }
+    if (!this.contains(x, y)) return;
+    if (S.paste) {
       this.slidePoints.clearPending();
       this.pasteHover = { x, y, shift: e.shiftKey };
       confirmPaste(this.pasteTick(), this.pasteTargetLane());
       return;
     }
     this.canvas.setPointerCapture(e.pointerId);
-    if (!S.paste && e.pointerType !== 'touch') {
+    if (e.pointerType !== 'touch') {
       const th = this.tempoHitAt(x, y);
       if (th) {
         this.slidePoints.clearPending();
@@ -250,11 +255,6 @@ export class VerticalEditor {
         this.drag = { mode: 'tempo', index: th.index, orig: S.map.rows[th.index].tick, tick: S.map.rows[th.index].tick, changed: false };
         return;
       }
-    }
-    if (x < GUTTER || x > this.right) {
-      this.slidePoints.clearPending();
-      this.hooks.seek(this.msOfY(y)); // 왼쪽 시간 눈금(또는 오른쪽 파형 띠): 재생 위치 이동
-      return;
     }
     const lane = this.laneOfX(x);
     const hit = this.hitTest(x, y);
@@ -299,10 +299,10 @@ export class VerticalEditor {
   onMove(e) {
     if (this.slidePoints.move(e)) return;
     if (!S.chart) return;
-    this.pasteHover = this.laneOfX(e.offsetX) >= 0 ? { x: e.offsetX, y: e.offsetY, shift: e.shiftKey } : null;
+    this.pasteHover = this.contains(e.offsetX, e.offsetY) ? { x: e.offsetX, y: e.offsetY, shift: e.shiftKey } : null;
     if (S.paste) {
       S.paste.keyboardLane = null;
-      this.canvas.style.cursor = 'copy';
+      this.canvas.style.cursor = this.pasteHover ? 'copy' : 'default';
       return;
     }
     if (!this.drag) {
@@ -461,12 +461,13 @@ export class VerticalEditor {
       c.textAlign = 'left';
       c.textBaseline = 'middle';
       const text = r.reason.length > 34 ? r.reason.slice(0, 34) + '…' : r.reason;
-      const tw = c.measureText(text).width + 12;
-      const x = Math.min(h.x + 14, this.w - tw - 4);
+      const tw = Math.min(c.measureText(text).width + 12, this.right - GUTTER);
+      const x = Math.min(h.x + 14, this.right - tw);
+      const y = Math.max(PAD_TOP, h.y - 24);
       c.fillStyle = theme.pasteBad;
-      c.fillRect(x, h.y - 24, tw, 20);
+      c.fillRect(x, y, tw, 20);
       c.fillStyle = theme.selectInner;
-      c.fillText(text, x + 6, h.y - 14);
+      c.fillText(text, x + 6, y + 10, tw - 12);
     }
   }
 
@@ -530,6 +531,11 @@ export class VerticalEditor {
   // 마우스 모양: 끝단은 크기 조절 모양
   updateCursor(e) {
     if (this.slidePoints.updateHover(e)) return;
+    if (e.offsetY < PAD_TOP) {
+      this.hover = null;
+      this.canvas.style.cursor = 'default';
+      return;
+    }
     let cursor = S.tool === 'select' ? 'default' : 'crosshair';
     if (this.tempoHitAt(e.offsetX, e.offsetY)) {
       this.canvas.style.cursor = 'ns-resize';
@@ -551,11 +557,13 @@ export class VerticalEditor {
     c.clearRect(0, 0, this.w, this.h);
     c.fillStyle = COLORS.bg;
     c.fillRect(0, 0, this.w, this.h);
+    const gridH = verticalGridHeight(this.h);
+    if (gridH <= 0 || this.right <= GUTTER) return;
     const lw = this.laneW;
     const lanes = this.lanes;
     for (let l = 0; l < lanes; l++) {
       c.fillStyle = l % 2 ? COLORS.laneB : COLORS.laneA;
-      c.fillRect(GUTTER + l * lw, PAD_TOP, lw - 1, this.h - PAD_TOP - PAD_BOTTOM);
+      c.fillRect(GUTTER + l * lw, PAD_TOP, lw - 1, gridH);
     }
     if (lanes === 4) {
       // 4키: 레인 구분선 (가운데 선은 조금 더 진하게)
@@ -574,31 +582,40 @@ export class VerticalEditor {
     c.font = theme.font(11);
     c.textAlign = 'center';
     c.textBaseline = 'alphabetic';
-    // 글자 뒤에 반투명 어두운 알약을 깔아 연타 막대 위에서도 읽히게 한다 (글자 위치는 그대로)
+    const pillH = 16;
+    const pillY = (PAD_TOP - pillH) / 2;
     const laneLabels = lanes === 4 ? FOUR_KEY_LABELS.map((k, i) => [`${i + 1}레인 ${k}`, GUTTER + lw * (i + 0.5)]) : [['왼쪽', GUTTER + lw / 2], ['오른쪽', GUTTER + lw * 1.5]];
     for (const [label, cx] of laneLabels) {
       const tw = c.measureText(label).width + 12;
       c.fillStyle = theme.lanePill;
       c.beginPath();
-      c.roundRect(cx - tw / 2, 0, tw, 16, 8);
+      c.roundRect(cx - tw / 2, pillY, tw, pillH, pillH / 2);
       c.fill();
       c.fillStyle = theme.textStrong || theme.text;
-      c.fillText(label, cx, 11);
+      c.fillText(label, cx, pillY + 11);
     }
+    c.save();
+    clipRect(c, 0, PAD_TOP, this.w, this.h - PAD_TOP);
     if (!S.chart) {
       c.fillStyle = theme.textDim;
       c.fillText('곡을 열면 여기에 노트가 나타납니다', this.w / 2, this.h / 2);
+      c.restore();
       return;
     }
-    this.drawWave(c);
-    this.drawGrid(c);
+    this.drawWave(c, gridH);
+    c.save();
+    clipRect(c, GUTTER, PAD_TOP, this.right - GUTTER, gridH);
+    const visibleBars = this.drawGrid(c);
     this.drawTempo(c);
     this.drawNotes(c);
     this.drawPreview(c);
     this.drawMarquee(c);
     this.drawPaste(c);
+    c.restore();
+
+    this.drawTimeLabels(c, visibleBars);
     const y = this.yOfMs(playMs);
-    if (y >= PAD_TOP && y <= this.h - PAD_BOTTOM) {
+    if (isInGridY(y, this.h)) {
       c.strokeStyle = theme.playhead; // 재생 위치 = 흰색 굵은 선 + 왼쪽 작은 삼각형
       c.fillStyle = theme.playhead;
       c.lineWidth = 2;
@@ -613,17 +630,19 @@ export class VerticalEditor {
       c.closePath();
       c.fill();
     }
+    c.restore();
   }
 
   // ---------- 파형 띠 (오른쪽 끝) ----------
   // 가운데 세로선 기준 좌우 대칭. 폭 = 그 시각의 소리 크기(제곱근 보정), 색 = 저음(주황)·중음(초록)·고음(하늘) 비율.
-  drawWave(c) {
+  drawWave(c, innerH) {
     const sw = this.stripW;
     if (!sw) return;
     const x0 = this.w - sw;
     const top = PAD_TOP;
-    const innerH = this.h - PAD_TOP - PAD_BOTTOM;
     const wave = S.wave;
+    c.save();
+    clipRect(c, x0, top, sw, innerH);
     // 바탕
     c.fillStyle = theme.wvBg || theme.bg;
     c.fillRect(x0, top, sw, innerH);
@@ -674,9 +693,10 @@ export class VerticalEditor {
         c.stroke();
       }
     }
+    c.restore();
   }
 
-  // 격자선, 마디선과 번호, 왼쪽 시간 눈금
+  // 레인 안의 격자선과 마디선. 왼쪽에 표시할 마디 좌표를 돌려준다.
   drawGrid(c) {
     const startTick = Math.max(0, Math.floor(S.map.audioMsToTick(S.view.start)));
     const endTick = Math.ceil(S.map.audioMsToTick(S.view.start + S.view.span));
@@ -700,32 +720,42 @@ export class VerticalEditor {
         c.stroke();
       }
     }
-    c.textAlign = 'left';
-    c.textBaseline = 'middle';
-    c.font = theme.font(11, true);
+    const visibleBars = [];
     for (const b of bars) {
       if (b.tick < startTick - 3840 || b.tick > endTick) continue;
       const y = this.yOfTick(b.tick);
       if (y < PAD_TOP - 2 || y > this.h - PAD_BOTTOM + 2) continue;
+      visibleBars.push({ ...b, y });
       c.strokeStyle = theme.gridBar;
       c.lineWidth = 1;
       const by = Math.round(y) + 0.5;
       c.beginPath();
-      c.moveTo(GUTTER - 6, by);
+      c.moveTo(GUTTER, by);
       c.lineTo(this.right, by);
       c.stroke();
+    }
+    return visibleBars;
+  }
+
+  drawTimeLabels(c, bars) {
+    c.textAlign = 'left';
+    c.textBaseline = 'middle';
+    for (const { bar, tick, y } of bars) {
+      c.fillStyle = theme.gridBar;
+      c.fillRect(GUTTER - 6, Math.round(y), 6, 1);
       c.fillStyle = theme.text;
-      c.fillText(`${b.bar}마디`, 6, y - 8);
+      c.font = theme.font(11, true);
+      c.fillText(`${bar}마디`, 6, y - 8);
       c.fillStyle = theme.textDim;
       c.font = theme.font(10);
-      c.fillText(formatTime(S.map.tickToAudioMs(b.tick)), 6, y + 6);
-      c.font = theme.font(11, true);
+      c.fillText(formatTime(S.map.tickToAudioMs(tick)), 6, y + 6);
     }
   }
 
   // ---------- 변속 지점 ----------
   // 이름표(끌 수 있는 곳) 위치에 마우스가 있으면 그 구간 번호. 첫 구간(곡 처음)은 끌 수 없다.
   tempoHitAt(x, y) {
+    if (!this.contains(x, y)) return null;
     for (const h of this.tempoHits) {
       if (x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) return h;
     }
@@ -837,6 +867,12 @@ export class VerticalEditor {
     }
     c.globalAlpha = 1;
   }
+}
+
+function clipRect(c, x, y, width, height) {
+  c.beginPath();
+  c.rect(x, y, width, height);
+  c.clip();
 }
 
 // 이름표를 끌 수 있는 환경인가: 마우스(포인터가 정밀한 기기)가 있을 때만. 폰은 끌기 없이 [변속 구간] 카드의 숫자 입력을 쓴다.

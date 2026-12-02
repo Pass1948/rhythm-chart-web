@@ -3,6 +3,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { WAVE_CHANNELS, WAVE_HOP_MS, computeWave, isValidWave, waveFrameCount } from '../src/analysis/wave.ts';
+import { PAD_TOP, msOfY, verticalGridHeight, yOfMs } from '../src/editor/js/vertical_geometry.ts';
 // @ts-ignore 편집기 쪽 JS(타입 검사 제외 대상)
 import { ampOf, fillWavePixels, mixBandColor, stripWidth, valueInRange, waveColors } from '../src/editor/js/wave_strip.js';
 
@@ -76,25 +77,22 @@ describe('파형 띠 그리기 계산', () => {
   };
 
   it('소리 위치가 타임라인 y 좌표(msOfY)와 어긋나지 않는다 (보기 3가지)', () => {
-    const PAD_TOP = 14;
-    const PAD_BOTTOM = 22;
     const h = 700;
-    const innerH = h - PAD_TOP - PAD_BOTTOM;
+    const innerH = verticalGridHeight(h);
     const W = 40;
     for (const [start, span] of [[0, 6000], [12345, 3000], [-500, 40000]] as const) {
-      const msOfY = (y: number): number => start + ((h - PAD_BOTTOM - y) / innerH) * span;
-      const yOfMs = (ms: number): number => h - PAD_BOTTOM - ((ms - start) / span) * innerH;
+      const view = { start, span };
       const T = start + span * 0.37;
       const f0 = Math.round(T / 20);
       const w = mk(Math.ceil((start + span + 1000) / 20) + 5, (f) => (f === f0 && f >= 0 ? [255, 0, 255, 0] : [0, 0, 0, 0]));
       const rows = Math.round(innerH);
       const out = new Uint8ClampedArray(rows * W * 4);
-      fillWavePixels(out, w, W, rows, (r: number) => msOfY(PAD_TOP + (r * innerH) / rows), colors);
+      fillWavePixels(out, w, W, rows, (r: number) => msOfY(PAD_TOP + (r * innerH) / rows, view, h), colors);
       let bright = -1;
       for (let r = 0; r < rows; r++) if (out[(r * W + W / 2) * 4 + 1]! > 150) bright = r;
       expect(bright).toBeGreaterThanOrEqual(0);
       const y = PAD_TOP + ((bright + 0.5) * innerH) / rows;
-      expect(Math.abs(y - yOfMs(f0 * 20))).toBeLessThanOrEqual(Math.max(2, (20 / span) * innerH + 1));
+      expect(Math.abs(y - yOfMs(f0 * 20, view, h))).toBeLessThanOrEqual(Math.max(2, (20 / span) * innerH + 1));
     }
   });
 
