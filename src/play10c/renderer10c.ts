@@ -12,7 +12,7 @@ import barShape from './barShape.json' with { type: 'json' };
 import { V10C, V10C_VIEW } from './config10c';
 import { loadImages10c, type Images10c } from './images10c';
 import {
-  drainStep, edgeL, edgeR, gaugeLines, heroCrop, hpRatio, judgeCenter, judgeKeyLabelY, judgeRadius, monsterRect, notePose, noteY, strikeWaistX, titleScrollOffset, widthAt,
+  drainStep, edgeL, edgeR, gaugeLines, heroCrop, hpRatio, judgeCenter, judgeKeyLabelY, judgeRadius, monsterRect, notePose, noteY, titleScrollOffset, widthAt,
   type NotePose,
 } from './geometry10c';
 
@@ -85,7 +85,7 @@ export class Renderer10C implements GameRenderer {
   private overkill = 0;
   private lastScore = 0;
   private lastHit = { side: 1 as -1 | 1, t: 99 };
-  private swing = { any: false, t: 99, dir: 1 as -1 | 1, tx: W / 2 };
+  private readonly swing = { t: 99, mirror: false };
   private readonly pose: NotePose = { x: 0, y: 0, scale: 1, alpha: 1 };
   private readonly pose2: NotePose = { x: 0, y: 0, scale: 1, alpha: 1 };
   private readonly span: NoteSpan = { head: 0, tail: 0 };
@@ -147,8 +147,8 @@ export class Renderer10C implements GameRenderer {
     this.hpPrev = 1;
     this.overkill = 0;
     this.lastScore = 0;
-    this.swing.any = false;
     this.swing.t = 99;
+    this.swing.mirror = false;
     this.lastHit.t = 99;
     this.laneDown.fill(false);
     this.holdOn.fill(false);
@@ -172,11 +172,9 @@ export class Renderer10C implements GameRenderer {
     const big = grade === 'perfect';
     const mul = grade === 'perfect' ? 3.0 : grade === 'great' ? 2.3 : 1.7;
     this.hitFxs.push({ x: c.x, y: c.y, t: 0, big, size: radius * mul, rot: ((lane * 37) % 10) / 12 - 0.4 });
-    this.swing.any = true;
-    this.swing.t = 0;
-    this.swing.dir = lane < n / 2 ? -1 : 1;
-    this.swing.tx = c.x;
     const side: -1 | 1 = lane < n / 2 ? -1 : 1;
+    this.swing.t = 0;
+    this.swing.mirror = side > 0;
     this.lastHit.side = side;
     this.lastHit.t = 0;
     if (feel.hitStopOn && (grade === 'perfect' || grade === 'great')) this.hitStop = Math.max(this.hitStop, feel.hitStopMs / 1000);
@@ -215,10 +213,8 @@ export class Renderer10C implements GameRenderer {
     this.shoot(x - 40, y, -1, true);
     this.shoot(x + 40, y, 1, true);
     if (V10C.feel.hitStopOn) this.hitStop = Math.max(this.hitStop, V10C.feel.hitStopMs / 1000);
-    this.swing.any = true;
     this.swing.t = 0;
-    this.swing.dir = 1;
-    this.swing.tx = x;
+    this.swing.mirror = true;
     this.lastHit.t = 0;
   }
 
@@ -906,45 +902,17 @@ export class Renderer10C implements GameRenderer {
     const hero = this.images.hero();
     if (hero === null) return;
     const ctx = this.ctx;
-    const b = V10C.bottom.hero;
+    const { home, strike: strikePose, holdMs } = V10C.bottom.hero;
     this.swing.t += dt;
-    const holdSec = b.holdMs / 1000;
-    const strike = this.images.strike();
-    const cx = V10C.rail.cx;
-    const draw = (img: HTMLImageElement, pose: typeof b.home | typeof b.strike, x: number, mirror: boolean): void => {
-      const crop = heroCrop(img.naturalWidth, img.naturalHeight, pose);
-      ctx.save();
-      ctx.translate(x, 0);
-      if (mirror) ctx.scale(-1, 1);
-      ctx.drawImage(img, 0, 0, img.naturalWidth, crop.sourceHeight, -crop.width * pose.waistX, crop.top, crop.width, crop.height);
-      ctx.restore();
-    };
-
-    if (!this.swing.any) {
-      draw(hero, b.home, cx, false);
-      return;
-    }
-    const flip = this.swing.dir > 0;
-    const strikeWidth = strike === null ? 0 : heroCrop(strike.naturalWidth, strike.naturalHeight, b.strike).width;
-    const targetX = strikeWaistX(this.swing.tx, strikeWidth, flip);
-    if (b.stay) {
-      // 타격과 준비 자세가 같은 허리 위치를 공유한다.
-      if (this.swing.t < holdSec && strike !== null) draw(strike, b.strike, targetX, flip);
-      else draw(hero, b.home, targetX, flip);
-      return;
-    }
-    // 가운데로 복귀
-    const total = holdSec + b.returnMs / 1000;
-    if (!(this.swing.t < total && strike !== null)) {
-      draw(hero, b.home, cx, false);
-      return;
-    }
-    let mix = 1;
-    if (this.swing.t >= holdSec) {
-      const r = Math.min(1, (this.swing.t - holdSec) / Math.max(0.001, b.returnMs / 1000));
-      mix = 1 - r * r * (3 - 2 * r);
-    }
-    draw(strike, b.strike, cx + (targetX - cx) * mix, flip);
+    const strike = this.swing.t < holdMs / 1000 ? this.images.strike() : null;
+    const img = strike ?? hero;
+    const crop = heroCrop(img.naturalWidth, img.naturalHeight, strike === null ? home : strikePose, this.swing.mirror);
+    const scale = this.pixelScale;
+    ctx.save();
+    // 화면 흔들림 중에도 캐릭터의 허리 앵커를 화면에 고정한다.
+    ctx.setTransform(crop.scaleX * scale, 0, 0, scale, crop.anchorX * scale, 0);
+    ctx.drawImage(img, 0, 0, img.naturalWidth, crop.sourceHeight, crop.left, crop.top, crop.width, crop.height);
+    ctx.restore();
   }
 
   // ---------- 글자·HUD ----------

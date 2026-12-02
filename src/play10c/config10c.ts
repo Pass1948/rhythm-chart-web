@@ -4,7 +4,6 @@
 import type { JudgeShape } from '../play/judgeGeometry';
 
 export const V10C_VIEW = { width: 720, height: 1280 } as const;
-const judgeY = V10C_VIEW.height - 100;
 
 export const V10C = {
   // ---- 레일 기하 ----
@@ -16,8 +15,8 @@ export const V10C = {
     baseY: 330,
     baseWidth: 217,
     slope: 0.445,
-    /** 2·4레인 공통 판정 중심 높이 */
-    judgeY,
+    /** 2·4레인 공통 판정 중심 높이 (캡처의 보라색 표시 중심 654.5 / 게임 영역 885 × 1280) */
+    judgeY: 947,
     bottomY: V10C_VIEW.height,
     /** 기준선 시작 투명도(1 − 90%), 경계 부드럽게 */
     fadeA: 0.1,
@@ -86,13 +85,11 @@ export const V10C = {
     judgeText: { size: 26, lifeMs: 350, onePerLane: true },
     ghost: { on: false, ms: 140, opacityPercent: 40 },
     hero: {
-      stay: true,
-      waistGap: 16,
+      /** 자세와 타격 방향이 공유하는 허리 앵커 */
+      anchor: { x: V10C_VIEW.width / 2, y: V10C_VIEW.height - 84 },
       home: { height: 156, waistX: 0.60, waistY: 0.66 },
       strike: { height: 156, waistX: 0.58, waistY: 0.69 },
-      hammerX: 0.13,
       holdMs: 160,
-      returnMs: 60,
     },
   },
   colors: { pink: '#ff2e93', mint: '#4de8bd', cream: '#fff1c9', difficulty: { EASY: '#4de8bd', NORMAL: '#ffd23d', HARD: '#ff3b5c' } as Record<string, string> },

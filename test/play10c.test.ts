@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { V10C, V10C_VIEW } from '../src/play10c/config10c.ts';
 import {
-  coverWidths, drainStep, edgeL, edgeR, gaugeLines, heroCrop, hpRatio, judgeCenter, judgeKeyLabelY, judgeRadius, laneX, noteY, notePose, stageFit, strikeWaistX, titleScrollOffset, widthAt, zoneBounds10c,
+  coverWidths, drainStep, edgeL, edgeR, gaugeLines, heroCrop, hpRatio, judgeCenter, judgeKeyLabelY, judgeRadius, laneX, noteY, notePose, stageFit, titleScrollOffset, widthAt, zoneBounds10c,
 } from '../src/play10c/geometry10c.ts';
 import { laneFromPointer, zoneIndex } from '../src/play/inputMapper.ts';
 import { DEFAULT_APP_SETTINGS, sanitizeAppSettings } from '../src/storage/settingsStore.ts';
@@ -27,7 +27,7 @@ describe('레일 기하 (참고 HTML 식)', () => {
   });
   it('4레인 판정 중심은 같은 높이에서 레일의 각 레인 가운데에 있다', () => {
     const centers = [0, 1, 2, 3].map((lane) => judgeCenter(lane, 4));
-    expect(centers.map(({ y }) => y)).toEqual([1180, 1180, 1180, 1180]);
+    expect(centers.map(({ y }) => y)).toEqual([947, 947, 947, 947]);
     expect(centers.map(({ x }) => x)).toEqual([0, 1, 2, 3].map((lane) => laneX(lane, V10C.rail.judgeY, 4)));
   });
   it('판정 표시의 가로 반폭은 4레인 58 / 2레인 70', () => {
@@ -45,22 +45,26 @@ describe('하단 캐릭터와 키 안내', () => {
     const crop = heroCrop(imageWidth, imageHeight, style);
     expect(crop.sourceHeight).toBeCloseTo(imageHeight * style.waistY);
     expect(crop.width / crop.height).toBeCloseTo(imageWidth / crop.sourceHeight);
-    expect(crop.top + crop.height).toBe(V10C.rail.judgeY + V10C.bottom.hero.waistGap);
-    expect(crop.top).toBeGreaterThan(1030);
+    expect(crop.top + crop.height).toBeCloseTo(1196);
     expect(crop.height).toBeLessThan(120);
   });
 
-  it.each([2, 4])('%i레인 키 안내는 판정 표시 아래에서 화면 안에 들어간다', (lanes) => {
+  it.each([2, 4])('%i레인 키 안내는 판정 표시와 캐릭터 사이에 들어간다', (lanes) => {
+    const strike = heroCrop(352, 360, V10C.bottom.hero.strike);
     expect(judgeKeyLabelY(lanes)).toBeGreaterThan(V10C.rail.judgeY + judgeRadius(lanes) * 0.86);
-    expect(judgeKeyLabelY(lanes) + V10C.judgeCircle.labelFontPx / 2).toBeLessThan(V10C_VIEW.height);
+    expect(judgeKeyLabelY(lanes) + V10C.judgeCircle.labelFontPx / 2).toBeLessThan(strike.top);
   });
 
-  it.each([false, true])('좌우 반전 %s에서 망치 x와 판정 중심 x가 일치한다', (mirror) => {
-    const { strike, hammerX } = V10C.bottom.hero;
-    const { width } = heroCrop(352, 360, strike);
-    const judgeX = judgeCenter(mirror ? 3 : 0, 4).x;
-    const waistX = strikeWaistX(judgeX, width, mirror);
-    expect(waistX + (mirror ? -1 : 1) * (hammerX - strike.waistX) * width).toBeCloseTo(judgeX);
+  it.each([
+    ['home', 300, 320, 0.60],
+    ['strike', 352, 360, 0.58],
+  ] as const)('%s 자세를 좌우 반전해도 실제 허리 좌표는 같다', (pose, imageWidth, imageHeight, waistX) => {
+    for (const mirror of [false, true]) {
+      const crop = heroCrop(imageWidth, imageHeight, V10C.bottom.hero[pose], mirror);
+      expect(crop.scaleX).toBe(mirror ? -1 : 1);
+      expect(crop.anchorX + (crop.left + crop.width * waistX) * crop.scaleX).toBeCloseTo(360);
+      expect(crop.top + crop.height).toBeCloseTo(1196);
+    }
   });
 });
 

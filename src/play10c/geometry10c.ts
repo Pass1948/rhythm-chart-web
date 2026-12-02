@@ -29,18 +29,26 @@ export function judgeKeyLabelY(laneCount: number): number {
   return R.judgeY + judgeRadius(laneCount) * judgeHeightRatio(V10C.judgeShape) + V10C.judgeCircle.labelOffset;
 }
 
-/** 원본 이미지와 배치된 상반신이 허리까지 차지하는 영역. */
-export function heroCrop(imageWidth: number, imageHeight: number, pose: { height: number; waistY: number }) {
+/** 허리까지 자른 상반신의 위치. 가로 반전은 고정된 허리 앵커를 기준으로 한다. */
+export function heroCrop(
+  imageWidth: number,
+  imageHeight: number,
+  pose: { height: number; waistX: number; waistY: number },
+  mirror = false,
+) {
+  const { anchor } = V10C.bottom.hero;
   const sourceHeight = imageHeight * pose.waistY;
   const width = pose.height * imageWidth / imageHeight;
   const height = pose.height * pose.waistY;
-  return { sourceHeight, width, height, top: R.judgeY + V10C.bottom.hero.waistGap - height };
-}
-
-/** 좌우 반전한 타격 이미지에서도 망치의 x를 판정 중심에 맞춘다. */
-export function strikeWaistX(judgeX: number, imageWidth: number, mirror: boolean): number {
-  const { strike, hammerX } = V10C.bottom.hero;
-  return judgeX + (mirror ? -1 : 1) * (strike.waistX - hammerX) * imageWidth;
+  return {
+    sourceHeight,
+    width,
+    height,
+    anchorX: anchor.x,
+    left: -width * pose.waistX,
+    top: anchor.y - height,
+    scaleX: mirror ? -1 : 1,
+  };
 }
 
 /** 판정 표시의 가운데 좌표. 모든 레인은 같은 높이에서 레일을 등분한다. */
