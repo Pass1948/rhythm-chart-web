@@ -11,13 +11,13 @@ import editorHtml from '../editor/index.html?raw';
 import testPopupHtml from '../editor/test_popup.html?raw';
 import { buildUnityData, type ChartV2 } from '../core/index.ts';
 import { storageWarning } from '../storage/songStore.ts';
-import { onGotoNote, startPlayTest } from './bridge.ts';
+import { onGotoNote, startPlayTest, type PlayChartSource } from './bridge.ts';
 import { readEditorHints } from '../chartPlay/editorHints.ts';
 import { initEditorLayout } from '../ui/layout/index.ts';
 
 /** 편집기 점검용 객체(editor/js/main.js 가 window.__editor 로 내놓는다) */
 interface EditorHandle {
-  A: { audio: { durationMs: number } };
+  A: { audio: { durationMs: number; playing: boolean; pause(): void } };
   S: { chart: ChartV2 | null; song: string | null; diffIndex: number; dirty: boolean };
 }
 type AppWindow = Window & { __editor?: () => EditorHandle };
@@ -65,7 +65,9 @@ async function showStorageNote(): Promise<void> {
 function bindPlayTestButton(): void {
   const btn = document.getElementById('btnPlayTest');
   if (!btn) return;
+  let opening = false;
   btn.addEventListener('click', async () => {
+    if (opening) return;
     const ed = (window as AppWindow).__editor?.();
     const status = document.getElementById('statusLine');
     const say = (text: string): void => {
@@ -81,23 +83,41 @@ function bindPlayTestButton(): void {
       return;
     }
     const name = difficulty.name;
-    try {
-      // @ts-ignore 편집기 JS(타입 검사 제외)
-      const { api } = await import('./localApi.js');
-      const unityChart = buildUnityData({ ...ed.S.chart, difficulties: [difficulty] });
-      // 곡 BPM·노트 번호·첫 박 위치를 편집기가 직접 넘긴다(플레이 쪽이 편집기 상태를 따로 읽지 않아도 되게)
+    const song = ed.S.song;
+    const readChart = (): PlayChartSource => {
+      const chart = ed.S.chart;
+      const active = chart?.difficulties[ed.S.diffIndex];
+      if (ed.S.song !== song || !chart || active?.name !== name) throw new Error('테스트할 곡 또는 난이도가 바뀌었어요. 편집기에서 다시 테스트해 주세요.');
       const hints = readEditorHints(name);
-      await startPlayTest({
-        unityChart,
+      return {
+        unityChart: buildUnityData({ ...chart, difficulties: [active] }),
         difficulty: name,
-        audioUrl: api.audioUrl(ed.S.song) as string,
-        durationMs: ed.A.audio.durationMs,
         ...(hints.bpm !== null ? { bpm: hints.bpm } : {}),
         ...(hints.noteIds !== null ? { noteIds: hints.noteIds } : {}),
         beatOriginMs: hints.beatOriginMs,
-      } as Parameters<typeof startPlayTest>[0]);
+      };
+    };
+    opening = true;
+    try {
+      // @ts-ignore 편집기 JS(타입 검사 제외)
+      const { api } = await import('./localApi.js');
+      const source = readChart();
+      const card = document.getElementById('cardEdit');
+      if (ed.A.audio.playing) {
+        ed.A.audio.pause();
+        const transport = document.getElementById('btnPlay');
+        if (transport) transport.textContent = '▶';
+      }
+      await startPlayTest({
+        ...source,
+        editor: card ? { card, readChart } : undefined,
+        audioUrl: api.audioUrl(song) as string,
+        durationMs: ed.A.audio.durationMs,
+      });
     } catch (e) {
       say(e instanceof Error ? e.message : '게임 화면 테스트를 시작하지 못했습니다.');
+    } finally {
+      opening = false;
     }
   });
 }

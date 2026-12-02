@@ -71,7 +71,7 @@ export function initPanels() {
   for (const ev of ['dragleave', 'drop']) drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('drag'); });
   drop.addEventListener('drop', (e) => { if (e.dataTransfer.files[0]) importFile(e.dataTransfer.files[0]); });
   window.addEventListener('dragover', (e) => e.preventDefault());
-  window.addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer.files[0]) importFile(e.dataTransfer.files[0]); });
+  window.addEventListener('drop', (e) => { e.preventDefault(); if (!document.querySelector('.rcw-play') && e.dataTransfer.files[0]) importFile(e.dataTransfer.files[0]); });
 
   // ----- 분석 -----
   const det = $('detector');

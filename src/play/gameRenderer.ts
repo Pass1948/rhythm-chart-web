@@ -1,6 +1,7 @@
 // 게임 화면 렌더러가 컨트롤러에게 보여 주는 공통 모양. 기존 Three.js 렌더러(PlayRenderer)와 새 화면 10-C(Renderer10C)가 같은 모양을 따른다.
 // 컨트롤러는 규칙이 계산한 상태를 이 인터페이스로 넘기기만 하고, 어떤 그림으로 그릴지는 렌더러가 정한다.
 import type { Grade } from './core/config/gameConfig';
+import type { ChartNote } from './core/chart/types';
 import type { VisibleNotes } from './noteLayout';
 
 /** 연타 막대 위 "×n" 글자를 놓을 위치 (화면 좌표) */
@@ -38,6 +39,7 @@ export interface GameRenderer {
   readonly shape: { readonly bottomProgress: number };
   readonly burstAnchors: GameBurstAnchors;
   readonly effects: GameEffects;
+  setNotes(notes: readonly ChartNote[]): void;
   render(songMs: number, visualOffsetMs: number, fallTimeMs: number, visible: VisibleNotes, states: Uint8Array, nowMs: number, dtMs: number): void;
   setLaneDown(lane: number, down: boolean): void;
   setFeverGlow(strength: number): void;

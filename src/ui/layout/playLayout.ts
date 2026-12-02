@@ -11,14 +11,13 @@ import { loadSettings, saveSettings } from '../../storage/settingsStore';
 import { describePlayJudge, isDefaultPlayJudge, presetLabel, presetOf } from '../../play/playOptions';
 import { volumeControls } from '../../play/playOptionsUi';
 import { playJudge, playVolume } from '../../play/playOptionsStore';
-import { computePlayLayout, type Insets, type PlayLayoutResult } from './layoutLogic';
+import { computePlayLayout, PLAY_LAYOUT_CONFIG, type Insets, type PlayLayoutResult } from './layoutLogic';
 
 /** 점검용 읽기 도구(playController 가 내놓는 것 중 쓰는 부분) */
 interface PlayProbe {
   snapshot(): { score: number; combo: number; resolvedNotes: number; totalNotes: number; negativePercent: number } | null;
   rate(): number;
   startMs(): number;
-  phase(): string;
   pause(): void;
   openJudgeSettings(): void;
 }
@@ -31,6 +30,9 @@ export interface PlayLayoutHandle {
   fit(): number;
   /** 마지막 배치 결과(점검용) */
   last(): PlayLayoutResult;
+  editButton: HTMLButtonElement | null;
+  setEditing(available: boolean): void;
+  resetCounts(): void;
   dispose(): void;
 }
 
@@ -77,9 +79,11 @@ function sliderRow(label: string, unit: string, min: number, max: number, step: 
 }
 
 /** 플레이 화면(root) 안의 무대(stage)에 배치를 붙인다 */
-export function attachPlayLayout(root: HTMLElement, stage: HTMLElement): PlayLayoutHandle {
+export function attachPlayLayout(root: HTMLElement, stage: HTMLElement, card?: HTMLElement): PlayLayoutHandle {
   // 길게 누르기 메뉴·선택·끌기 방지(플레이 화면 안에서만)
-  const stop = (e: Event): void => e.preventDefault();
+  const stop = (e: Event): void => {
+    if (!(e.target instanceof Node && card?.contains(e.target))) e.preventDefault();
+  };
   root.addEventListener('contextmenu', stop);
   root.addEventListener('selectstart', stop);
   root.addEventListener('dragstart', stop);
@@ -104,7 +108,7 @@ export function attachPlayLayout(root: HTMLElement, stage: HTMLElement): PlayLay
   const keyHint = make('div', 'rcw-side-meta', '왼쪽 · 오른쪽 키 (화면을 직접 눌러도 됩니다)');
   left.append(lTitle, lSong, lMeta, lProgress, keys, keyHint);
 
-  // ---- 오른쪽 패널: 점수·콤보·판정 개수 + 설정
+  // ---- 오른쪽 패널: 점수·콤보·판정 개수 + 채보 편집
   const rScore = make('b', 'rcw-big', '0');
   const rCombo = make('b', 'rcw-big', '0');
   const scoreBox = make('div', 'rcw-stat');
@@ -120,6 +124,10 @@ export function attachPlayLayout(root: HTMLElement, stage: HTMLElement): PlayLay
     row.append(make('span', '', g), b);
     countList.append(row);
   }
+  const stats = make('div', 'rcw-side-stats');
+  stats.append(scoreBox, comboBox, countList);
+  right.append(stats);
+
   const setBox = make('div', 'rcw-settings');
   setBox.append(make('div', 'rcw-side-title', '설정'));
   setBox.append(sliderRow('입력 지연 보정', 'ms', -500, 500, 5, settings.inputDelayMs, (v) => saveSettings({ inputDelayMs: v })));
@@ -136,7 +144,7 @@ export function attachPlayLayout(root: HTMLElement, stage: HTMLElement): PlayLay
     judgeInfo.dataset.default = String(isDefaultPlayJudge(j));
   };
   paintJudge();
-  playJudge.subscribe(() => {
+  const unsubscribeJudge = playJudge.subscribe(() => {
     if (judgeInfo.isConnected) paintJudge();
   });
   const rateInfo = make('div', 'rcw-side-meta', '속도 1배 · 처음부터');
@@ -145,7 +153,7 @@ export function attachPlayLayout(root: HTMLElement, stage: HTMLElement): PlayLay
   pauseBtn.type = 'button';
   pauseBtn.addEventListener('click', () => probeNow()?.pause());
   setBox.append(judgeInfo, judgeBtn, rateInfo, setNote, pauseBtn);
-  right.append(scoreBox, comboBox, countList, setBox);
+  left.append(setBox);
 
   // ---- 태블릿 아래 얇은 HUD 한 줄
   const bSong = make('span', 'rcw-bar-song', '-');
@@ -158,7 +166,6 @@ export function attachPlayLayout(root: HTMLElement, stage: HTMLElement): PlayLay
 
   // ---- 판정 개수: 화면에 그려지는 판정 글자를 지켜보며 센다(규칙 코드는 건드리지 않는다)
   const tally: Record<GradeLabel, number> = { PERFECT: 0, GREAT: 0, GOOD: 0, BAD: 0, MISS: 0 };
-  let lastResolved = 0;
   let observer: MutationObserver | null = null;
   let observed: Element | null = null;
   const renderCounts = (): void => {
@@ -182,23 +189,92 @@ export function attachPlayLayout(root: HTMLElement, stage: HTMLElement): PlayLay
 
   let current: PlayLayoutResult = computePlayLayout(window.innerWidth, window.innerHeight);
 
+  const editArea = make('div', 'rcw-edit-area');
+  const editHint = make('p', 'rcw-edit-hint', '일시정지에서 편집하고 [처음부터 다시]로 반영하세요.');
+  const closeEdit = make('button', 'rcw-side-btn rcw-edit-close', '일시정지로 돌아가기');
+  closeEdit.type = 'button';
+  const editButton = card ? make('button', 'btn big secondary rcw-edit-open', '채보 편집 열기') : null;
+  const cardSlot = document.createComment('채보 편집 카드 원래 위치');
+  const difficulty = card?.querySelector<HTMLSelectElement>('#diffSelect');
+  const difficultyWasDisabled = difficulty?.disabled;
+  const oldTabIndex = card?.getAttribute('tabindex');
+  const oldInert = card?.inert ?? false;
+  let editing = false;
+  let drawerOpen = false;
+
+  const focusCard = (event: PointerEvent): void => {
+    if (event.target instanceof HTMLCanvasElement) card?.focus({ preventScroll: true });
+  };
+  if (card && editButton) {
+    card.replaceWith(cardSlot);
+    card.tabIndex = -1;
+    card.addEventListener('pointerdown', focusCard, true);
+    if (difficulty) difficulty.disabled = true;
+    editArea.append(closeEdit, editHint, card);
+    right.append(editArea);
+    editButton.type = 'button';
+    editButton.addEventListener('click', () => {
+      if (!editing || current.editCardDocked) return;
+      drawerOpen = true;
+      placeEditor();
+      closeEdit.focus();
+    });
+    closeEdit.addEventListener('click', () => {
+      drawerOpen = false;
+      placeEditor();
+      editButton.focus();
+    });
+    closeEdit.addEventListener('keydown', (event) => {
+      if (event.code === 'Escape' && !event.repeat) {
+        event.preventDefault();
+        closeEdit.click();
+      }
+    });
+  }
+
+  function placeEditor(): void {
+    right.hidden = !drawerOpen && current.sidePanelWidth === 0;
+    right.classList.toggle('rcw-edit-drawer', drawerOpen);
+    if (drawerOpen || right.hidden) {
+      right.removeAttribute('style');
+    } else {
+      const top = Math.max(12, current.fit.top + 8);
+      const height = Math.max(120, current.stageHeight - 16);
+      const x = current.fit.left + current.stageWidth + PLAY_LAYOUT_CONFIG.panelGapPx;
+      right.style.cssText = `left:${x}px;width:${current.sidePanelWidth}px;top:${top}px;height:${height}px;--rcw-edit-width:${current.sidePanelWidth}px`;
+    }
+    stage.inert = drawerOpen;
+    left.inert = drawerOpen;
+    bottom.inert = drawerOpen;
+    stats.hidden = drawerOpen;
+    if (editButton) editButton.hidden = current.editCardDocked;
+    if (card) {
+      card.inert = !editing;
+      editArea.hidden = !current.editCardDocked && !drawerOpen;
+      closeEdit.hidden = !drawerOpen;
+    }
+  }
+
   /** 패널·HUD 위치와 보이는 여부를 배치 결과에 맞춘다 */
   const place = (r: PlayLayoutResult): void => {
     root.dataset.layoutMode = r.mode;
-    const gap = 16;
+    const gap = PLAY_LAYOUT_CONFIG.panelGapPx;
     const stageLeft = r.fit.left;
-    const stageRight = r.fit.left + r.stageWidth;
     const showSide = r.sidePanelWidth > 0;
     left.hidden = !showSide;
-    right.hidden = !showSide;
+    const focusCardOnDock = r.editCardDocked && drawerOpen && document.activeElement === closeEdit;
+    const focusOpen = !r.editCardDocked && !drawerOpen && card?.contains(document.activeElement);
+    if (r.editCardDocked) drawerOpen = false;
     if (showSide) {
       const top = Math.max(12, r.fit.top + 8);
       const height = Math.max(120, r.stageHeight - 16);
       left.style.cssText = `left:${Math.max(0, stageLeft - gap - r.sidePanelWidth)}px;width:${r.sidePanelWidth}px;top:${top}px;max-height:${height}px`;
-      right.style.cssText = `left:${stageRight + gap}px;width:${r.sidePanelWidth}px;top:${top}px;max-height:${height}px`;
     }
     bottom.hidden = r.bottomBarHeight === 0;
     if (r.bottomBarHeight > 0) bottom.style.cssText = `height:${r.bottomBarHeight}px;padding-bottom:0;bottom:0`;
+    placeEditor();
+    if (focusCardOnDock) card?.focus({ preventScroll: true });
+    if (focusOpen) editButton?.focus();
   };
 
   const fit = (): number => {
@@ -218,13 +294,6 @@ export function attachPlayLayout(root: HTMLElement, stage: HTMLElement): PlayLay
     const diff = root.querySelector('.pl-info-diff')?.textContent ?? '';
     const p = probeNow();
     const snap = p?.snapshot() ?? null;
-    if (snap) {
-      if (snap.resolvedNotes < lastResolved) {
-        for (const g of GRADES) tally[g] = 0; // 처음부터 다시 시작
-        renderCounts();
-      }
-      lastResolved = snap.resolvedNotes;
-    }
     if (right.hidden && left.hidden && bottom.hidden) return;
     lSong.textContent = song || '-';
     lMeta.textContent = [bpm, diff].filter(Boolean).join(' · ') || '-';
@@ -247,6 +316,16 @@ export function attachPlayLayout(root: HTMLElement, stage: HTMLElement): PlayLay
   return {
     fit,
     last: () => current,
+    editButton,
+    setEditing: (available) => {
+      editing = available;
+      if (!available) drawerOpen = false;
+      placeEditor();
+    },
+    resetCounts: () => {
+      for (const grade of GRADES) tally[grade] = 0;
+      renderCounts();
+    },
     dispose: () => {
       window.clearInterval(timer);
       observer?.disconnect();
@@ -255,6 +334,15 @@ export function attachPlayLayout(root: HTMLElement, stage: HTMLElement): PlayLay
       root.removeEventListener('contextmenu', stop);
       root.removeEventListener('selectstart', stop);
       root.removeEventListener('dragstart', stop);
+      unsubscribeJudge();
+      if (card) {
+        card.removeEventListener('pointerdown', focusCard, true);
+        if (oldTabIndex == null) card.removeAttribute('tabindex');
+        else card.setAttribute('tabindex', oldTabIndex);
+        if (difficulty) difficulty.disabled = difficultyWasDisabled ?? false;
+        card.inert = oldInert;
+        cardSlot.replaceWith(card);
+      }
     },
   };
 }

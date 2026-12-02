@@ -2,7 +2,7 @@
 // host 안에 플레이 화면을 만들고, 끝나면 소리·WebGL·이벤트·요소를 모두 정리한다(destroy).
 import './playOriginal.css';
 import './play.css';
-import { gotoNote, type PlayRequest, type PlayResult } from '../app/bridge.ts';
+import { gotoNote, type PlayChartSource, type PlayRequest, type PlayResult } from '../app/bridge.ts';
 import { readEditorHints } from '../chartPlay/editorHints.ts';
 import { PlayChartError, toPlayChart } from '../chartPlay/toPlayChart.ts';
 import { loadSettingsWithNotes, saveSettings } from '../storage/settingsStore.ts';
@@ -16,14 +16,13 @@ import { playVolume } from './playOptionsStore';
 import { gameConfigFromSettings } from './playSettings';
 import { toPlayResult, type RunSummary } from './playResult';
 
-/** PlayRequest 에 호환되는 선택 추가 값(편집기가 알면 넘겨 주고, 없으면 편집기 상태에서 읽는다) */
-export interface PlayRequestExt extends PlayRequest {
-  /** 곡 BPM (롱노트 틱 간격 계산용) */
-  bpm?: number;
-  /** unityChart 노트와 같은 순서의 편집기 노트 번호 (MISS → 편집기 이동용) */
-  noteIds?: number[];
-  /** 첫 박이 나오는 곡 시간(ms) (박자 배경 빛용) */
-  beatOriginMs?: number;
+export type PlayRequestExt = PlayRequest;
+
+function buildPlaySource(source: PlayChartSource, startMs?: number) {
+  const hints = readEditorHints(source.difficulty);
+  const noteIds = source.noteIds ?? hints.noteIds ?? undefined;
+  const build = toPlayChart(source.unityChart, source.difficulty, { noteIds, startMs });
+  return { build, hints, bpm: source.bpm ?? hints.bpm ?? 120, beatOriginMs: source.beatOriginMs ?? hints.beatOriginMs };
 }
 
 /** 지금 열려 있는 플레이 화면 수(중복 방지). 항상 0 또는 1 */
@@ -63,16 +62,22 @@ export function runPlay(req: PlayRequest, host: HTMLElement): Promise<PlayResult
   stats.started += 1;
 
   return new Promise<PlayResult | null>((resolve) => {
-    const root = el('div', { class: 'rcw-play', attrs: { role: 'dialog', 'aria-label': '게임 화면 테스트' } });
+    const root = el('div', { class: 'rcw-play', attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-label': '게임 화면 테스트', tabindex: '-1' } });
     const stage = el('div', { class: 'rcw-stage' });
+    const previousFocus = document.activeElement;
+    const background = [...host.children].filter(
+      (element): element is HTMLElement => element instanceof HTMLElement && !element.inert && element.id !== 'dlgBurst',
+    );
     root.append(stage);
     host.append(root);
+    for (const element of background) element.inert = true;
+    root.focus({ preventScroll: true });
 
     let controller: PlayController | null = null;
     let context: AudioContext | null = null;
     let closed = false;
     // 04단계: 무대 배치(창 크기·안전 영역·PC 양옆 패널·태블릿 아래 HUD)는 ui/layout/playLayout.ts 가 맡는다. 창 크기·회전 때 스스로 다시 맞춘다.
-    const layout = attachPlayLayout(root, stage);
+    const layout = attachPlayLayout(root, stage, req.editor?.card);
     // [11] 새 화면 10-C: PC 에서 세로 무대 양옆을 불투명하게 덮는다 (창 크기·회전 때 다시 맞춘다)
     const coverL = el('div', { class: 'pl-side-cover' });
     const coverR = el('div', { class: 'pl-side-cover' });
@@ -99,6 +104,8 @@ export function runPlay(req: PlayRequest, host: HTMLElement): Promise<PlayResult
       if (context !== null) void context.close().catch(() => undefined);
       context = null;
       root.remove();
+      for (const element of background) element.inert = false;
+      if (previousFocus instanceof HTMLElement) previousFocus.focus({ preventScroll: true });
       openCount -= 1;
       stats.destroyed += 1;
       resolve(summary === null ? null : toPlayResult(summary));
@@ -114,18 +121,17 @@ export function runPlay(req: PlayRequest, host: HTMLElement): Promise<PlayResult
         el('p', { class: 'pl-dialog-text', text: message }),
         el('div', { class: 'pl-buttons' }, el('button', { class: 'btn big', text: '편집기로 돌아가기', attrs: { type: 'button' } })),
       );
-      dialog.querySelector('button')?.addEventListener('click', () => close(null, null));
+      const back = dialog.querySelector('button');
+      back?.addEventListener('click', () => close(null, null));
       stage.replaceChildren(el('div', { class: 'rcw-loading' }, dialog));
+      back?.focus();
     };
 
     stage.append(el('div', { class: 'rcw-loading' }, el('div', { class: 'pl-dialog mint' }, el('h2', { class: 'pl-dialog-title', text: '불러오는 중...' }), el('p', { class: 'pl-dialog-text', text: '곡과 채보를 준비하고 있어요.' }))));
 
     void (async () => {
       try {
-        const ext = req as PlayRequestExt;
-        const hints = readEditorHints(req.difficulty);
-        const noteIds = ext.noteIds ?? hints.noteIds ?? undefined;
-        const build = toPlayChart(req.unityChart, req.difficulty, noteIds === undefined ? {} : { noteIds });
+        const { build, hints, bpm, beatOriginMs } = buildPlaySource(req);
         const AudioCtor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
         if (AudioCtor === undefined) throw new PlayChartError('이 브라우저는 소리 재생을 지원하지 않아요. 크롬·엣지·사파리 최신 버전으로 열어 주세요.');
         const audioContext = new AudioCtor();
@@ -140,6 +146,7 @@ export function runPlay(req: PlayRequest, host: HTMLElement): Promise<PlayResult
         if (req.startMs !== undefined) preset.startMs = Math.max(0, req.startMs);
         if (req.rate !== undefined) preset.rate = clampRate(req.rate);
         if (req.practice !== undefined) preset.practice = req.practice;
+        const editor = req.editor;
         const ctl = new PlayController({
           config: gameConfigFromSettings(settings),
           context: audioContext,
@@ -149,13 +156,21 @@ export function runPlay(req: PlayRequest, host: HTMLElement): Promise<PlayResult
           title: build.title || '이름 없는 곡',
           difficulty: build.difficulty,
           keyMode: build.keyMode,
-          bpm: ext.bpm ?? hints.bpm ?? 120,
-          beatOriginMs: ext.beatOriginMs ?? hints.beatOriginMs,
+          bpm,
+          beatOriginMs,
           durationMs: req.durationMs > 0 ? req.durationMs : buffer.duration * 1000,
           preset,
           editorPositionMs: hints.positionMs,
           warnings: [...build.warnings, ...settingsNotes],
           stageScale: () => layout.last().fit.scale,
+          setEditing: layout.setEditing,
+          editButton: layout.editButton,
+          onRunReset: layout.resetCounts,
+          reloadChart: editor ? (startMs) => {
+            const updated = buildPlaySource(editor.readChart(), startMs);
+            if (updated.build.keyMode !== build.keyMode) throw new PlayChartError('키 모드가 바뀌었어요. 편집기로 돌아가 다시 테스트해 주세요.');
+            return { notes: updated.build.notes, noteIds: updated.build.noteIds, bpm: updated.bpm, beatOriginMs: updated.beatOriginMs };
+          } : undefined,
           onExit: (summary, id) => close(summary, id),
           onSettingsChange: (patch) => {
             saveSettings(patch);

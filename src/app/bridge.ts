@@ -5,11 +5,20 @@
  */
 import type { UnityChart } from '../core/chartIo.ts';
 
-/** 플레이 시작 요청 */
-export interface PlayRequest {
+/** 편집기가 내보낸 한 난이도의 채보와 플레이용 메타데이터 */
+export interface PlayChartSource {
   /** 게임 로더 형식으로 변환한 채보 데이터 */
   unityChart: UnityChart;
   difficulty: string;
+  bpm?: number;
+  noteIds?: number[];
+  beatOriginMs?: number;
+}
+
+/** 플레이 시작 요청 */
+export interface PlayRequest extends PlayChartSource {
+  /** 원본 편집 카드와 같은 곡·난이도를 다시 읽는 함수 */
+  editor?: { card: HTMLElement; readChart: () => PlayChartSource };
   /** blob: 주소 */
   audioUrl: string;
   durationMs: number;

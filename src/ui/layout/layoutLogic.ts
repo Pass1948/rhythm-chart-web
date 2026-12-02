@@ -142,6 +142,8 @@ export interface PlayLayoutResult {
   stageHeight: number;
   /** PC 에서 무대 양옆 정보 패널 폭(px), 아니면 0 */
   sidePanelWidth: number;
+  /** 오른쪽 패널에서 채보 편집 카드를 펼쳐 둘 수 있는지 */
+  editCardDocked: boolean;
   /** 태블릿에서 아래 얇은 HUD 높이(px), 아니면 0 */
   bottomBarHeight: number;
 }
@@ -152,6 +154,7 @@ export const PLAY_LAYOUT_CONFIG = {
   bottomBarPx: 44,
   /** PC 양옆 패널 최소 폭: 이보다 좁으면 패널을 만들지 않는다 */
   minSidePanelPx: 180,
+  minEditPanelPx: 300,
   /** PC 양옆 패널 최대 폭 */
   maxSidePanelPx: 360,
   /** 패널과 무대 사이 간격 */
@@ -171,8 +174,9 @@ export function computePlayLayout(width: number, height: number, insets: Insets 
   const stageHeight = STAGE_VIEW.height * base.scale;
   let sidePanelWidth = 0;
   if (mode === 'pc') {
-    const gap = (width - stageWidth) / 2 - cfg.panelGapPx * 2;
+    const gap = (areaW - stageWidth) / 2 - cfg.panelGapPx * 2;
     sidePanelWidth = gap >= cfg.minSidePanelPx ? Math.min(cfg.maxSidePanelPx, Math.floor(gap)) : 0;
   }
-  return { mode, fit, stageWidth, stageHeight, sidePanelWidth, bottomBarHeight };
+  const editCardDocked = sidePanelWidth >= cfg.minEditPanelPx;
+  return { mode, fit, stageWidth, stageHeight, sidePanelWidth, editCardDocked, bottomBarHeight };
 }

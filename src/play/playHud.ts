@@ -164,6 +164,7 @@ export class PlayHud {
   private readonly laneCount: number;
   private readonly burstLabels: HTMLElement[] = [];
   private readonly infoDiff: HTMLElement;
+  private readonly infoBpm = el('span', { class: 'pl-info-stage' });
   private readonly lastText = new Map<HTMLElement, string>();
   private lastNegativeKey = '';
 
@@ -241,8 +242,8 @@ export class PlayHud {
 
     // 곡 정보 (BPM · 곡 이름 · 난이도)
     this.infoDiff = el('span', { class: 'pl-info-diff', text: init.difficultyLabel });
-    const bpmText = Number.isFinite(init.bpm) && init.bpm > 0 ? `BPM ${Math.round(init.bpm * 10) / 10}` : 'BPM -';
-    const info = el('div', { class: 'pl-info' }, el('span', { class: 'pl-info-stage', text: bpmText }), el('span', { class: 'pl-info-song', text: init.title }), this.infoDiff);
+    const info = el('div', { class: 'pl-info' }, this.infoBpm, el('span', { class: 'pl-info-song', text: init.title }), this.infoDiff);
+    this.setBpm(init.bpm);
 
     for (let i = 0; i < PLAY_CONFIG.burstLabelPool; i += 1) {
       this.burstLabels.push(el('div', { class: 'pl-burst-label hidden' }));
@@ -511,18 +512,34 @@ export class PlayHud {
 
   /** 패널을 닫는다. */
   hideOverlay(): void {
+    if (this.overlay.contains(document.activeElement)) this.root.closest<HTMLElement>('.rcw-play')?.focus({ preventScroll: true });
     this.overlay.classList.add('hidden');
     this.overlay.replaceChildren();
   }
 
+  setBpm(bpm: number): void {
+    this.infoBpm.textContent = Number.isFinite(bpm) && bpm > 0 ? `BPM ${Math.round(bpm * 10) / 10}` : 'BPM -';
+  }
+
+  showRestartError(message: string): void {
+    let line = this.overlay.querySelector<HTMLElement>('.pl-restart-error');
+    if (!line) {
+      line = el('p', { class: 'pl-dialog-note pl-restart-error', attrs: { role: 'alert' } });
+      this.overlay.querySelector('.pl-buttons')?.before(line);
+    }
+    line.textContent = message;
+    line.scrollIntoView({ block: 'nearest' });
+  }
+
   /** 가운데 패널을 연다. */
-  private showPanel(title: string, body: Array<HTMLElement | null>, buttons: PanelButton[], tone: 'mint' | 'pink' = 'mint', extraClass = ''): void {
+  private showPanel(title: string, body: Array<HTMLElement | null>, buttons: PanelButton[], tone: 'mint' | 'pink' = 'mint', extraClass = '', extraButton?: HTMLButtonElement | null): void {
     const row = el('div', { class: 'pl-buttons' });
     for (const item of buttons) {
       const button = el('button', { class: `btn big${item.primary === true ? '' : ' secondary'}`, text: item.label, attrs: { type: 'button' } });
       button.addEventListener('click', item.onClick);
       row.append(button);
     }
+    if (extraButton) row.insertBefore(extraButton, row.children[1] ?? null);
     this.overlay.replaceChildren(el('div', { class: `pl-dialog ${tone} ${extraClass}` }, el('h2', { class: 'pl-dialog-title', text: title }), ...body, row));
     this.overlay.classList.remove('hidden');
     row.querySelector('button')?.focus();
@@ -721,7 +738,7 @@ export class PlayHud {
   }
 
   /** 일시정지 화면: 입력 지연·낙하 시간·효과음·판정 표시를 바로 바꿀 수 있다 */
-  showPause(settings: PauseSettings, onChange: (patch: Partial<PauseSettings>) => void, buttons: PanelButton[], openJudge = false): void {
+  showPause(settings: PauseSettings, onChange: (patch: Partial<PauseSettings>) => void, buttons: PanelButton[], openJudge = false, editButton: HTMLButtonElement | null = null): void {
     const cfg = PLAY_TEST_CONFIG;
     this.showPanel(
       '일시정지',
@@ -744,6 +761,7 @@ export class PlayHud {
       buttons,
       'mint',
       'pl-pause-dialog',
+      editButton,
     );
   }
 

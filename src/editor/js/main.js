@@ -120,6 +120,7 @@ function bindPopups() {
     if (!help.hidden && !help.contains(e.target)) setHelp(false);
   });
   document.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || (document.querySelector('.rcw-play') && !e.target.closest?.('.rcw-play #cardEdit'))) return;
     const inMenu = !menu.hidden;
     if (e.code === 'Escape' && (inMenu || !help.hidden)) {
       e.preventDefault();
@@ -231,6 +232,9 @@ async function togglePlay() {
 function bindHotkeys() {
   document.addEventListener('keydown', (e) => {
     const t = e.target;
+    const inPlayTest = document.querySelector('.rcw-play') !== null;
+    if (e.defaultPrevented || (inPlayTest && !t.closest?.('.rcw-play #cardEdit'))) return;
+    if (inPlayTest && ['Space', 'BracketLeft', 'BracketRight', 'KeyM'].includes(e.code)) return;
     const typing = t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'button'].includes(t.type));
     if (typing || t.closest('.slide-panel select') || document.querySelector('dialog[open]')) return;
     if (e.code === 'Space' && t.closest('.slide-panel button')) return;
@@ -248,7 +252,7 @@ function bindHotkeys() {
       nudgeSelected(e.code === 'ArrowUp' ? 1 : -1, 'grid');
       return;
     }
-    if (ctrl && e.code === 'KeyS') { e.preventDefault(); save(); return; }
+    if (ctrl && e.code === 'KeyS') { e.preventDefault(); if (!inPlayTest) save(); return; }
     if (ctrl && e.code === 'KeyZ' && !e.shiftKey) { e.preventDefault(); undoAction(); return; }
     if (ctrl && (e.code === 'KeyY' || (e.code === 'KeyZ' && e.shiftKey))) { e.preventDefault(); redoAction(); return; }
     if (!ctrl && e.code === 'KeyM') { e.preventDefault(); toggleMetronome(); return; }

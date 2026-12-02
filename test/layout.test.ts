@@ -90,4 +90,18 @@ describe('플레이 화면 배치', () => {
     expect(r.fit.top).toBeGreaterThanOrEqual(47);
     expect(r.fit.top + r.stageHeight).toBeLessThanOrEqual(844 - 34 + 0.001);
   });
+  it('채보 편집 카드는 폭 300px 이상인 옆 패널에 배치한다', () => {
+    expect(computePlayLayout(1080, 800).editCardDocked).toBe(false);
+    expect(computePlayLayout(1113, 800).editCardDocked).toBe(false);
+    expect(computePlayLayout(1114, 800).editCardDocked).toBe(true);
+    expect(computePlayLayout(1280, 720).editCardDocked).toBe(true);
+    expect(computePlayLayout(768, 1024).editCardDocked).toBe(false);
+    expect(computePlayLayout(390, 844).editCardDocked).toBe(false);
+    expect(computePlayLayout(844, 390).editCardDocked).toBe(false);
+  });
+  it('안전 영역 안에 카드 폭이 부족하면 접이식 편집 화면을 쓴다', () => {
+    const layout = computePlayLayout(1114, 800, { top: 0, right: 24, bottom: 0, left: 0 });
+    expect(layout.sidePanelWidth).toBeGreaterThan(0);
+    expect(layout.editCardDocked).toBe(false);
+  });
 });

@@ -199,7 +199,7 @@ export class PlayRenderer {
   private readonly grayOutlineMat: THREE.MeshBasicMaterial;
   private readonly stripeMat: THREE.MeshBasicMaterial;
 
-  private readonly notes: readonly ChartNote[];
+  private notes: readonly ChartNote[];
   /** 레인 수 (2키 2 / 4키 4) */
   private readonly laneCount: number;
 
@@ -635,6 +635,10 @@ export class PlayRenderer {
   }
 
   /** 그림을 모두 숨기고 한 번 그린다 (다시하기). */
+  setNotes(notes: readonly ChartNote[]): void {
+    this.notes = notes;
+  }
+
   clear(): void {
     for (const slot of this.slots) this.hideSlot(slot);
     this.usedLastFrame = 0;

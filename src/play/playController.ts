@@ -54,6 +54,15 @@ export interface PlayControllerInit {
   warnings: string[];
   /** 화면(스테이지)이 지금 몇 배로 보이는지 */
   stageScale: () => number;
+  editButton?: HTMLButtonElement | null;
+  setEditing?: (available: boolean) => void;
+  onRunReset?: () => void;
+  reloadChart?: (startMs: number) => {
+    notes: ChartNote[];
+    noteIds: Array<number | null>;
+    bpm: number;
+    beatOriginMs: number;
+  };
   /** 한 판 결과를 가지고 나간다. summary 가 null 이면 취소(결과 없이 닫기) */
   onExit: (summary: RunSummary | null, gotoNoteId: number | null) => void;
   /** 일시정지 화면에서 설정을 바꿨다 → 저장소에 저장 */
@@ -121,6 +130,8 @@ export class PlayController {
   private notes: ChartNote[] = [];
   private hasSlides = false;
   private noteIds: Array<number | null> = [];
+  private bpm: number;
+  private beatOriginMs: number;
   private rate = 1;
   private startMs = 0;
   private practice = true;
@@ -175,6 +186,8 @@ export class PlayController {
   constructor(init: PlayControllerInit) {
     this.init = init;
     this.config = init.config;
+    this.bpm = init.bpm;
+    this.beatOriginMs = init.beatOriginMs;
     this.keyMode = init.keyMode === 4 ? 4 : 2;
     this.screen = init.screen === 'v10c' ? 'v10c' : 'classic';
     this.fallClassicMs = init.config.timing.fallTimeMs;
@@ -199,7 +212,7 @@ export class PlayController {
     });
   }
 
-  /** 입력 이벤트를 연결한다. 편집기의 단축키가 같이 반응하지 않도록 창에서 먼저(capture) 받아 막는다. */
+  /** 게임 입력을 편집기의 단축키보다 먼저 받는다. */
   attach(): void {
     this.listen(window, 'keydown', (event) => this.onKeyDown(event as KeyboardEvent), true);
     this.listen(window, 'keyup', (event) => this.onKeyUp(event as KeyboardEvent), true);
@@ -304,15 +317,11 @@ export class PlayController {
       this.practice = choice.practice;
       this.applyPractice();
       const from = this.init.allNotes.map((note, index) => ({ note, id: this.init.allNoteIds[index] ?? null })).filter((item) => item.note.timeMs >= this.startMs);
-      this.notes = from.map((item) => item.note);
-      this.hasSlides = this.notes.some((note) => note.slidePoints?.length);
-      this.noteIds = from.map((item) => item.id);
-      if (this.notes.length === 0) {
+      if (from.length === 0) {
         this.hud.showError('시작 위치 뒤에는 노트가 없어요. 더 앞에서 시작해 주세요.', () => this.exit(null, null));
         return;
       }
-      this.playStartMs = leadInStartMs(this.startMs, this.config.timing.fallTimeMs);
-      this.playEndMs = playEndMs(this.notes, PLAY_TEST_CONFIG.endTailMs);
+      this.setRunNotes(from.map((item) => item.note), from.map((item) => item.id));
       // [04b] 볼륨: 슬라이더 값 → (v/100)^2 곡선, 음소거 반영. 음악은 Web Audio GainNode 로 조절하므로 iPhone 에서도 동작한다
       const volume = playVolume.get();
       this.player = new SegmentPlayer(this.init.context, this.init.buffer, this.config.timing, musicGainOf(volume), this.rate);
@@ -353,11 +362,6 @@ export class PlayController {
           throw new Error('그래픽(WebGL)을 쓸 수 없어요. 브라우저를 최신 버전으로 바꾸거나 크롬으로 열어 주세요.');
         }
       }
-      this.states = new Uint8Array(this.notes.length);
-      this.burstIndices = [];
-      this.notes.forEach((note, index) => {
-        if (note.type === 'burst') this.burstIndices.push(index);
-      });
       this.hud.hideOverlay();
       this.resetRun();
       this.lastFrameMs = performance.now();
@@ -415,6 +419,19 @@ export class PlayController {
     this.renderer?.setLaneDown(lane, down);
   }
 
+  private setRunNotes(notes: ChartNote[], noteIds: Array<number | null>): void {
+    this.notes = notes;
+    this.noteIds = noteIds;
+    this.hasSlides = notes.some((note) => note.slidePoints?.length);
+    this.states = new Uint8Array(notes.length);
+    this.burstIndices = [];
+    notes.forEach((note, index) => {
+      if (note.type === 'burst') this.burstIndices.push(index);
+    });
+    this.playStartMs = leadInStartMs(this.startMs, this.config.timing.fallTimeMs);
+    this.playEndMs = playEndMs(notes, PLAY_TEST_CONFIG.endTailMs);
+  }
+
   /** 새 판을 시작할 준비: 규칙 세션·화면 상태·판정원 불·연출을 처음으로 되돌린다. */
   private resetRun(): void {
     this.comboFromTick = false;
@@ -425,7 +442,7 @@ export class PlayController {
     const judge = playJudge.get();
     applyPlayJudgeToConfig(this.config, judge);
     this.activeJudgeOptions = judge;
-    this.session = new RhythmSession(this.notes, ruleDifficulty(this.init.difficulty), this.config, this.init.bpm);
+    this.session = new RhythmSession(this.notes, ruleDifficulty(this.init.difficulty), this.config, this.bpm);
     this.stats = new RunStats(this.notes, this.noteIds);
     this.visible = new VisibleNotes(this.notes, PLAY_CONFIG.maxVisibleNotes);
     this.states.fill(NOTE_STATE.waiting);
@@ -434,6 +451,7 @@ export class PlayController {
     this.slideKeys.clear();
     this.allLanesUp();
     this.hud.clearJudge();
+    this.init.onRunReset?.();
     this.hud.setCountdown(0);
     this.hud.resetEffects();
     this.feverEdge.reset();
@@ -575,9 +593,9 @@ export class PlayController {
   /** 박자에 맞춘 배경 빛(0~1): 박 시작 순간이 가장 밝고 점점 어두워진다. 재생·카운트다운 중에만 켠다 */
   private beatGlowAt(songMs: number): number {
     const phase = this.flow.phase;
-    if (phase !== 'playing' || !(this.init.bpm > 0)) return 0;
-    const beatMs = 60000 / this.init.bpm;
-    const into = (((songMs - this.init.beatOriginMs) % beatMs) + beatMs) % beatMs;
+    if (phase !== 'playing' || !(this.bpm > 0)) return 0;
+    const beatMs = 60000 / this.bpm;
+    const into = (((songMs - this.beatOriginMs) % beatMs) + beatMs) % beatMs;
     const { peak, power } = PLAY_TEST_CONFIG.beatGlow;
     return peak * Math.pow(1 - into / beatMs, power);
   }
@@ -763,6 +781,7 @@ export class PlayController {
     if (phase === 'playing') this.releaseHeldLanes(songMs, performance.now());
     this.starting = false;
     this.flow.pause(performance.now(), songMs);
+    this.init.setEditing?.(true);
     this.hud.setCountdown(0);
     this.lastCountdownShown = 0;
     this.renderer?.effects.clear();
@@ -789,6 +808,7 @@ export class PlayController {
         { label: '나가기', onClick: () => this.exit(null, null) },
       ],
       openJudge,
+      this.init.editButton,
     );
   }
 
@@ -813,12 +833,28 @@ export class PlayController {
   /** 이어하기: 패널을 닫고 3초 카운트 뒤에 멈춘 지점부터 다시 재생한다. */
   private resumeGame(): void {
     if (!this.flow.resume(performance.now())) return;
+    this.init.setEditing?.(false);
     this.hud.hideOverlay();
   }
 
   /** 다시하기: 같은 설정으로 처음(시작 위치)부터 다시 한다. */
   private restart(): void {
     if (this.player === null || this.renderer === null) return;
+    if (this.init.reloadChart) {
+      let chart: ReturnType<NonNullable<PlayControllerInit['reloadChart']>>;
+      try {
+        chart = this.init.reloadChart(this.startMs);
+      } catch (error) {
+        this.hud.showRestartError(error instanceof Error ? error.message : '채보를 다시 불러오지 못했어요.');
+        return;
+      }
+      this.setRunNotes(chart.notes, chart.noteIds);
+      this.renderer.setNotes(chart.notes);
+      this.bpm = chart.bpm;
+      this.beatOriginMs = chart.beatOriginMs;
+      this.hud.setBpm(chart.bpm);
+    }
+    this.init.setEditing?.(false);
     this.player.stop();
     this.starting = false;
     this.hud.hideOverlay();
@@ -887,29 +923,31 @@ export class PlayController {
   }
 
   private onKeyDown(event: KeyboardEvent): void {
-    // 플레이 화면이 열려 있는 동안 편집기 단축키는 동작하지 않게 한다(브라우저 기본 동작은 막지 않는다)
-    event.stopPropagation();
+    const target = event.target;
+    if (target instanceof Element && target.closest('.rcw-play #cardEdit, .rcw-edit-drawer, #dlgBurst[open]')) return;
     if (event.code === 'Escape') {
-      if (!event.repeat) this.onEscape();
-      event.preventDefault();
+      if (!event.repeat && this.onEscape()) event.preventDefault();
       return;
     }
+    if (this.flow.phase !== 'playing' || (target instanceof Element && target.closest('input, select, textarea, [contenteditable]'))) return;
     if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
     const lane = laneFromKey(event.code, this.config.input, this.keyMode);
     if (lane === null) return;
+    event.stopPropagation();
     event.preventDefault();
     if (this.hasSlides) {
-      if (this.flow.phase !== 'playing' || this.slideKeys.has(event.code)) return;
+      if (this.slideKeys.has(event.code)) return;
       this.slideKeys.add(event.code);
     }
     this.press(lane, event.timeStamp);
   }
 
   private onKeyUp(event: KeyboardEvent): void {
-    event.stopPropagation();
+    if (this.flow.phase !== 'playing') return;
     const lane = laneFromKey(event.code, this.config.input, this.keyMode);
     if (lane === null) return;
-    event.preventDefault();
+    const target = event.target;
+    if (!(target instanceof Element && target.closest('input, select, textarea, [contenteditable]'))) event.preventDefault();
     if (this.hasSlides && !this.slideKeys.delete(event.code)) return;
     this.release(lane, event.timeStamp);
   }

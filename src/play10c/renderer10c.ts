@@ -55,7 +55,7 @@ export class Renderer10C implements GameRenderer {
   readonly effects: GameEffects;
 
   private readonly ctx: CanvasRenderingContext2D;
-  private readonly notes: readonly ChartNote[];
+  private notes: readonly ChartNote[];
   private readonly lanes: number;
   private readonly songName: string;
   private readonly difficulty: string;
@@ -63,7 +63,7 @@ export class Renderer10C implements GameRenderer {
   private readonly pixelScale: number;
   private readonly images: Images10c;
   /** 노트마다 같은 시각에 다른 레인 노트와 짝이면 그 짝의 번호 (없으면 −1) */
-  private readonly pair: Int32Array;
+  private pair: Int32Array;
 
   private status: GameStatus = { score: 0, combo: 0, feverGaugePercent: 0, negativePercent: 0, progress: 0, burstRemaining: () => 0 };
   private readonly laneDown: boolean[] = [false, false, false, false];
@@ -91,14 +91,12 @@ export class Renderer10C implements GameRenderer {
   private readonly span: NoteSpan = { head: 0, tail: 0 };
   private lastNowMs = 0;
   private titleWidth = 0;
-  private totalNotes: number;
 
   constructor(init: Renderer10cInit) {
     const ctx = init.canvas.getContext('2d');
     if (ctx === null) throw new Error('2D 그림을 쓸 수 없어요.');
     this.ctx = ctx;
     this.notes = init.notes;
-    this.totalNotes = init.notes.length;
     this.lanes = init.keyMode;
     this.songName = init.songName;
     this.difficulty = init.difficulty.toUpperCase();
@@ -124,6 +122,11 @@ export class Renderer10C implements GameRenderer {
   }
 
   // ---------- 컨트롤러가 부르는 것 ----------
+
+  setNotes(notes: readonly ChartNote[]): void {
+    this.notes = notes;
+    this.pair = this.findPairs();
+  }
 
   setStatus(status: GameStatus): void {
     this.status = status;
@@ -272,7 +275,7 @@ export class Renderer10C implements GameRenderer {
       const s = states[i];
       if (s === NOTE_STATE.done || s === NOTE_STATE.broken) resolved += 1;
     }
-    const hp = hpRatio(this.totalNotes, resolved);
+    const hp = hpRatio(this.notes.length, resolved);
     if (hp < this.hpPrev - 1e-6) this.hpChangedAt = nowMs;
     this.hpPrev = hp;
     const drain = V10C.top.hpDrain;
