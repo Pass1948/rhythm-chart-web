@@ -625,19 +625,19 @@ export function swapSelectedLane() {
   commit(before);
 }
 
-// 길이(박)를 숫자로 바꾼다 ([2.2] 연타 횟수 편집은 닫혔다)
+// 선택한 노트의 길이 또는 경유점을 한 번의 편집으로 바꾼다.
 export function updateSelected(patch) {
   const n = selectedNote();
-  if (!n) return;
+  if (!n) return { ok: false, reason: '노트를 선택해 주세요.' };
   const before = snapshot();
   const r = tryUpdate(notes(), n.id, patch, maxTick());
   if (!r.ok) {
     status(r.reason, 'warn');
-    emit('select');
-    return;
+    return r;
   }
   setNotes(r.notes);
   commit(before);
+  return r;
 }
 
 // 노트 종류 바꾸기 (단타 ↔ 롱노트). [2.2] 연타로 바꾸는 길은 닫혔고, 옛 연타를 단타·롱노트로 바꾸는 것은 허용한다.

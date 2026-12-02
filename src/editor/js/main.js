@@ -232,7 +232,8 @@ function bindHotkeys() {
   document.addEventListener('keydown', (e) => {
     const t = e.target;
     const typing = t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'button'].includes(t.type));
-    if (typing || document.querySelector('dialog[open]')) return;
+    if (typing || t.closest('.slide-panel select') || document.querySelector('dialog[open]')) return;
+    if (e.code === 'Space' && t.closest('.slide-panel button')) return;
     const ctrl = e.ctrlKey || e.metaKey;
     if (S.paste && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) {
       if (e.defaultPrevented || ctrl || e.altKey || e.shiftKey || t.closest('input, select, [contenteditable]')) return;

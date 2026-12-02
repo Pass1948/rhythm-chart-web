@@ -2,7 +2,8 @@
 // 09: 폭 1024px 이상(PC)에서는 왼쪽·오른쪽 "노트 줄" 안에서만 오른쪽 채보 편집과 같은 방식으로 노트를 편집한다
 //     (도구는 S.tool 하나를 같이 쓰고, 데이터 변경은 note_ops.js 의 같은 함수). 눈금자·파형·소리 시작 지점 영역을 누르면 지금처럼 재생 위치 이동.
 //     폰·태블릿(폭 1024 미만)은 보기 전용 그대로.
-import { COLORS, drawBurst } from './shapes.js';
+import { COLORS, drawBurst, drawSlideHold } from './shapes.js';
+import { slideGeometry } from './slide_edit.ts';
 import { theme } from './theme.js';
 import { idsInArea, isLong, noteEnd, snapTick, toggleId } from './edit_rules.js';
 import { addTapAt, applyDragPatch, applyGroupMove, createDrag, finishCreateNote, movePatch, resizeEndPatch, resizeStartPatch } from './note_ops.js';
@@ -112,7 +113,7 @@ export class Timeline {
       }
       select(hit.note.id);
       const mode = hit.part === 'end' ? 'resize-end' : hit.part === 'start' ? 'resize-start' : 'move';
-      this.drag = { mode, id: hit.note.id, before, changed: false, grab: this.tickOfX(x) - hit.note.tick, orig: { ...hit.note }, axisStart: x };
+      this.drag = { mode, id: hit.note.id, before, changed: false, grab: this.tickOfX(x) - hit.note.tick, grabLane: lane, orig: { ...hit.note }, axisStart: x };
       return;
     }
     const tick = this.pointerTick(e, e.shiftKey);
@@ -155,7 +156,8 @@ export class Timeline {
     if (d.mode === 'move') {
       const moveTick = Math.abs(e.offsetX - d.axisStart) < 3 ? d.orig.tick + d.grab : ptr;
       const lane = laneAtY(e.offsetY, this.L);
-      patch = movePatch(d.orig, moveTick, d.grab, lane < 0 ? note.lane : lane, step);
+      patch = movePatch(d.orig, moveTick, d.grab, lane, step, d.grabLane);
+      if (lane < 0) patch.lane = note.lane;
     }
     else if (d.mode === 'resize-end') patch = resizeEndPatch(note, ptr, step);
     else if (d.mode === 'resize-start') patch = resizeStartPatch(d.orig, ptr, step);
@@ -386,6 +388,18 @@ export class Timeline {
         c.fill();
         if (sel) this.selectBox(c, x0 - rr, cy - rr, rr * 2, rr * 2);
       } else {
+        const { LANE_Y, LANE_H } = this.L;
+        const path = LANE_Y.length === 4 && n.slide_points?.length && slideGeometry(n, (tick, lane) =>
+          ({ x: this.xOfTick(tick), y: LANE_Y[lane] + LANE_H / 2 }));
+        if (path) {
+          c.save();
+          c.beginPath();
+          c.rect(LEFT, LANE_Y[0], this.w - LEFT, LANE_Y[3] + LANE_H - LANE_Y[0]);
+          c.clip();
+          drawSlideHold(c, path, hh * 2, sel);
+          c.restore();
+          continue;
+        }
         c.fillStyle = theme.hold;
         c.fillRect(x0, cy - hh, Math.max(3, x1 - x0), hh * 2);
         if (sel) this.selectBox(c, x0, cy - hh, Math.max(3, x1 - x0), hh * 2);

@@ -2,6 +2,7 @@
 // 서버 validate 와 같은 기준: 같은 레인·같은 위치 중복 금지, 롱노트 구간 안 같은 레인에 다른 노트 금지,
 // 연타노트는 양쪽 레인('both') 전체 폭 노트이며 구간 안에는 어떤 노트도(양쪽 레인 모두) 둘 수 없다,
 // 롱노트 최소 길이, 연타 횟수 3~100. 모든 함수는 notes 를 바꾸지 않고 새 배열을 돌려준다.
+import { slidePlacementReason } from './slide_edit.ts';
 
 export const BURST_MIN = 3;
 export const BURST_MAX = 100;
@@ -104,7 +105,15 @@ function placementReason(cand, maxTick, minLength = 1) {
     if (!Number.isInteger(cand.count) || cand.count < BURST_MIN || cand.count > BURST_MAX) return `연타 횟수는 ${BURST_MIN}~${BURST_MAX}회여야 합니다.`;
   }
   if (maxTick !== null && noteEnd(cand) > maxTick) return '곡 길이를 넘어서는 위치에는 노트를 둘 수 없습니다.';
-  return '';
+  return slidePlacementReason(cand, km);
+}
+
+function mapNoteLanes(note, transform) {
+  const moved = { ...note, lane: transform(note.lane) };
+  if (Array.isArray(note.slide_points)) {
+    moved.slide_points = note.slide_points.map((p) => p ? { ...p, lane: transform(p.lane) } : p);
+  }
+  return moved;
 }
 
 // [2.2] 연타는 새로 만들거나 고칠 수 없다(구형 저장본의 연타는 보존만 하고 삭제 후 단타·롱노트로 다시 입력한다)
@@ -123,6 +132,7 @@ export function tryAdd(notes, cand, maxTick = null) {
   const note = { id: nextId(notes), type: cand.type, lane: cand.lane, tick: cand.tick };
   if (isLong(cand)) note.length_tick = cand.length_tick;
   if (cand.type === 'burst') note.count = cand.count;
+  if (cand.slide_points?.length) note.slide_points = structuredClone(cand.slide_points);
   return { ok: true, notes: [...notes, note].sort(byTick), note };
 }
 
@@ -130,8 +140,11 @@ export function tryAdd(notes, cand, maxTick = null) {
 export function tryUpdate(notes, id, patch, maxTick = null) {
   const old = notes.find((n) => n.id === id);
   if (!old) return { ok: false, reason: '노트를 찾을 수 없습니다.' };
-  const cand = { ...old, ...patch };
+  const translate = patch.lane !== undefined && patch.lane !== old.lane &&
+    !Object.hasOwn(patch, 'slide_points') && old.type === 'hold' && Array.isArray(old.slide_points);
+  const cand = { ...(translate ? mapNoteLanes(old, (lane) => lane + (patch.lane - old.lane)) : old), ...patch };
   if (cand.type === 'burst') return { ok: false, reason: BURST_CLOSED_REASON }; // 연타로 바꾸기·옛 연타 고치기 모두 막는다(단타·롱노트로 바꾸는 것은 허용)
+  if (cand.type !== 'hold' || cand.slide_points === undefined || cand.slide_points?.length === 0) delete cand.slide_points;
   if (isLong(cand) && patch.length_tick !== undefined && cand.length_tick < MIN_LONG_TICKS) cand.length_tick = MIN_LONG_TICKS;
   const reason = placementReason(cand, maxTick);
   if (reason) return { ok: false, reason };
@@ -147,7 +160,8 @@ export function swapLane(notes, id, maxTick = null) {
   const old = notes.find((n) => n.id === id);
   if (!old) return { ok: false, reason: '노트를 찾을 수 없습니다.' };
   if (old.type === 'burst') return { ok: false, reason: '연타노트는 전체 레인 노트라서 레인을 바꿀 수 없습니다.' };
-  return tryUpdate(notes, id, { lane: flipLane(old.lane) }, maxTick);
+  const { lane, slide_points } = mapNoteLanes(old, flipLane);
+  return tryUpdate(notes, id, { lane, slide_points }, maxTick);
 }
 
 export function byTick(a, b) {
@@ -266,7 +280,8 @@ export function removeNotes(notes, ids) {
 // 선택한 노트를 시간과 레인 방향으로 같은 거리만큼 옮긴다.
 export function tryMoveGroup(notes, ids, deltaTick, maxTick = null, deltaLane = 0) {
   return moveGroup(notes, ids, (n) => ({
-    ...n, tick: n.tick + deltaTick, lane: isBurstNote(n) ? n.lane : n.lane + deltaLane,
+    ...(deltaLane && !isBurstNote(n) ? mapNoteLanes(n, (lane) => lane + deltaLane) : n),
+    tick: n.tick + deltaTick,
   }), maxTick);
 }
 
@@ -325,7 +340,7 @@ export function fitBurstLength(notes, tick, wantLen, maxTick = null, ignoreId = 
 // ---------- 복사·붙여넣기 ----------
 
 // 선택한 노트를 보관함 내용으로 만든다. 기준점은 선택한 노트 중 가장 이른 시작 위치이고, 각 노트는 기준점에서의 상대 위치(rel)로 기억한다.
-// 종류·레인(연타는 양쪽)·길이·연타 횟수를 그대로 담는다. 선택이 없으면 null.
+// 종류·레인·길이·경유점의 상대 틱을 그대로 담는다. 선택이 없으면 null.
 export function makeClip(notes, ids) {
   const set = new Set(ids);
   const picked = notes.filter((n) => set.has(n.id) && !isBurstNote(n)).sort(byTick); // [2.2] 연타는 복사하지 않는다
@@ -335,6 +350,7 @@ export function makeClip(notes, ids) {
     const it = { type: n.type, lane: n.lane, rel: n.tick - base };
     if (n.length_tick !== undefined) it.length_tick = n.length_tick;
     if (n.count !== undefined) it.count = n.count;
+    if (n.slide_points !== undefined) it.slide_points = structuredClone(n.slide_points);
     return it;
   });
   return { items, span: Math.max(...items.map((it) => it.rel + (it.length_tick || 0))) };
@@ -342,7 +358,7 @@ export function makeClip(notes, ids) {
 
 // 좌우 반전: 단타·롱노트의 레인을 뒤집는다 (2키 0↔1, 4키 i↔3-i. 연타는 전체 레인이라 그대로). 새 보관함 내용을 돌려준다.
 export function flipClip(clip) {
-  return { ...clip, items: clip.items.map((it) => (isNoteLane(it.lane) ? { ...it, lane: flipLane(it.lane) } : { ...it })) };
+  return { ...clip, items: clip.items.map((it) => isNoteLane(it.lane) ? mapNoteLanes(it, flipLane) : { ...it }) };
 }
 
 // 반전한 묶음의 가장 왼쪽 노트를 기준 레인에 맞춘다. 모든 노트의 레인 간격을 유지한다.
@@ -352,11 +368,21 @@ export function pasteLayout(clip, flip = false, targetLane = null) {
   if (!lanes.length) return { items, anchorLane: null };
   const left = Math.min(...lanes);
   const right = Math.max(...lanes);
-  const anchorLane = Math.max(0, Math.min(activeKeyMode - 1 - (right - left), targetLane ?? left));
+  let first = left;
+  let last = right;
+  for (const it of items) {
+    if (!Array.isArray(it.slide_points)) continue;
+    for (const point of it.slide_points) {
+      if (!isNoteLane(point?.lane)) continue;
+      first = Math.min(first, point.lane);
+      last = Math.max(last, point.lane);
+    }
+  }
+  const anchorLane = Math.max(left - first, Math.min(activeKeyMode - 1 - (last - left), targetLane ?? left));
   const delta = anchorLane - left;
   return {
     anchorLane,
-    items: delta ? items.map((it) => isNoteLane(it.lane) ? { ...it, lane: it.lane + delta } : it) : items,
+    items: delta ? items.map((it) => isNoteLane(it.lane) ? mapNoteLanes(it, (lane) => lane + delta) : it) : items,
   };
 }
 
@@ -372,6 +398,7 @@ export function tryPaste(notes, clip, anchorTick, maxTick = null, flip = false, 
     const cand = { type: it.type, lane: it.lane, tick: anchorTick + it.rel };
     if (it.length_tick !== undefined) cand.length_tick = it.length_tick;
     if (it.count !== undefined) cand.count = it.count;
+    if (it.slide_points !== undefined) cand.slide_points = structuredClone(it.slide_points);
     const reason = placementReason(cand, maxTick);
     if (reason) return { ok: false, reason };
     const note = { id: nextId(base), ...cand };

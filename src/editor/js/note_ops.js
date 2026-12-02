@@ -8,13 +8,13 @@ import { S, commit, emit, gridStep, maxTick, notes, select, setNotes, status } f
 
 /**
  * 이동 끌기의 새 값. ptrTick = 포인터가 가리키는 tick, grab = 잡은 지점과 노트 시작의 차이.
- * 연타노트는 시간으로만 움직이고(레인 고정), lane 이 -1(레인 밖)이면 원래 레인을 유지한다.
+ * 연타노트는 시간으로만 움직인다. 슬라이드 몸통을 잡아도 처음 가리킨 레인과의 차이만큼 이동한다.
  */
-export function movePatch(note, ptrTick, grab, laneUnderPointer, step) {
+export function movePatch(note, ptrTick, grab, laneUnderPointer, step, grabLane = note.lane) {
   const tick = ptrTick - grab;
   return {
     tick: Math.abs(tick - note.tick) < 1e-6 ? note.tick : Math.max(0, snapTick(tick, step)),
-    lane: note.type === 'burst' ? LANE_BOTH : laneUnderPointer < 0 ? note.lane : laneUnderPointer,
+    lane: note.type === 'burst' ? LANE_BOTH : laneUnderPointer < 0 ? note.lane : note.lane + laneUnderPointer - grabLane,
   };
 }
 
@@ -52,10 +52,11 @@ export function applyDragPatch(d, patch) {
   if (!note) return false;
   const r = tryUpdate(notes(), d.id, patch, maxTick());
   if (!r.ok) {
+    if (d.reason !== r.reason) status(r.reason, 'warn');
     d.reason = r.reason;
-    status(r.reason, 'warn');
     return false;
   }
+  d.reason = null;
   if (r.note.tick !== note.tick || r.note.lane !== note.lane || r.note.length_tick !== note.length_tick) {
     setNotes(r.notes);
     d.changed = true;

@@ -6,6 +6,7 @@ import {
 import { BURST_MAX, BURST_MIN, FOUR_KEY_LABELS, TYPE_NAMES, burstRate, clampBurstCount, healthStats, isBurstNote, isLong, laneText, noteEnd } from './edit_rules.js';
 import { formatTime } from './vertical.js';
 import { renderHelp } from './help_rules.js';
+import { renderSlidePanel } from './slide_panel.js';
 import { normalizeShape } from './note_shape.js';
 import { optionsFor, saveOptions } from './gen_options.js';
 import { fields } from '../../generate/ruleFields.ts';
@@ -616,7 +617,7 @@ export function renderSelected() {
     bindClipButtons();
     return;
   }
-  if (box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && document.activeElement.type === 'number') return; // 입력 중에는 다시 그리지 않는다
+  if (document.activeElement?.id === 'selLen') return; // 길이 입력 중에는 다시 그리지 않는다
   const lenBeats = isLong(n) ? n.length_tick / 960 : 0;
   const lenMs = isLong(n) ? S.map.tickToChartMs(noteEnd(n)) - S.map.tickToChartMs(n.tick) : 0;
   const limit = (S.config && S.config.validate && S.config.validate.max_burst_per_sec) || 12;
@@ -633,7 +634,14 @@ export function renderSelected() {
   $('selDelete').addEventListener('click', deleteSelected);
   if ($('selSwap')) $('selSwap').addEventListener('click', swapSelectedLane);
   const len = $('selLen');
-  if (len) len.addEventListener('change', () => updateSelected({ length_tick: Math.round(Number(len.value) * 960) }));
+  if (len) len.addEventListener('change', () => {
+    const result = updateSelected({ length_tick: Math.round(Number(len.value) * 960) });
+    if (!len.isConnected) return;
+    const saved = result.ok ? result.note : n;
+    len.value = String(Math.round(saved.length_tick / 960 * 100) / 100);
+    len.nextElementSibling.textContent = `${Math.round(S.map.tickToChartMs(noteEnd(saved)) - S.map.tickToChartMs(saved.tick))}ms`;
+  });
+  if (n.type === 'hold' && keyMode() === 4) renderSlidePanel(box, n);
 }
 
 // ---------- 복사·붙여넣기 버튼 ----------

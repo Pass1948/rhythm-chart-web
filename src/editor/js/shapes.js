@@ -5,6 +5,44 @@ import { theme } from './theme.js';
 // 예전 이름 그대로 쓸 수 있게 같은 객체를 내보낸다 (tap, hold, burst, bg, laneA, laneB ...)
 export const COLORS = theme;
 
+// 사선과 직각 슬라이드는 두 타임라인에서 같은 몸통·손잡이·마커를 사용한다.
+export function drawSlideHold(ctx, path, width, selected, pasteColor) {
+  const { vertices, corners, markers } = path;
+  const head = vertices[0];
+  const tail = vertices[vertices.length - 1];
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(head.x, head.y);
+  for (const point of vertices.slice(1)) ctx.lineTo(point.x, point.y);
+  ctx.lineWidth = width + (selected ? 4 : 2);
+  ctx.strokeStyle = selected ? theme.selectOuter : theme.holdLine;
+  ctx.stroke();
+  ctx.lineWidth = width;
+  ctx.strokeStyle = theme.hold;
+  ctx.stroke();
+  if (pasteColor) {
+    ctx.setLineDash([5, 4]);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = pasteColor;
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  ctx.fillStyle = selected ? theme.selectOuter : theme.holdLine;
+  for (const { x, y } of [head, tail, ...corners]) ctx.fillRect(x - 3, y - 3, 6, 6);
+  for (const { x, y } of markers) {
+    ctx.beginPath();
+    ctx.arc(x, y, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = theme.selectInner;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 // 선택 표시: 먼저 굵은 흰 선을 깔고 도형을 채운 뒤 안쪽 어두운 1px 선을 긋는다 (호출 쪽에서 path 를 두 번 만든다)
 function selectUnder(ctx) {
   ctx.lineWidth = 5;

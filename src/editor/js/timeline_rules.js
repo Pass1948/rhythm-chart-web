@@ -1,6 +1,7 @@
 // 음원 카드(가로 타임라인) 편집의 순수 계산 (09단계): 세로 배치, 노트 줄 판정, 노트 맞히기(앞뒤 끝 포함), 영역 선택 범위.
 // 화면·상태에 의존하지 않아 Node 로 테스트한다. 데이터 변경은 note_ops.js 가 한다.
 import { LANE_BOTH, MIN_LONG_TICKS, isLong, noteEnd } from './edit_rules.js';
+import { hitSlide, slideGeometry } from './slide_edit.ts';
 
 export const LEFT = 36; // 왼쪽 이름 영역 폭(px)
 export const BASE_H = 230;
@@ -64,6 +65,14 @@ export function hitNote(list, x, y, xOfTick, L) {
     if (n.type === 'tap') {
       if (n.lane === lane && Math.abs(x - x0) <= tapRadius(L) + 2) return { note: n, part: 'body' };
       continue;
+    }
+    if (L.LANE_Y.length === 4 && n.slide_points?.length) {
+      const path = slideGeometry(n, (tick, lane) => ({ x: xOfTick(tick), y: L.LANE_Y[lane] + L.LANE_H / 2 }));
+      if (path) {
+        const part = hitSlide(path, x, y, holdHalfHeight(L) + 2, EDGE_PX + 1);
+        if (part) return { note: n, part };
+        continue;
+      }
     }
     if (n.type !== 'burst' && n.lane !== lane) continue;
     const x1 = xOfTick(noteEnd(n));

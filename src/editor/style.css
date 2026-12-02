@@ -121,6 +121,14 @@ input[type=range]{accent-color:var(--action)}
 .ibadge{font-size:var(--fs-small);border-radius:var(--r-pill);padding:2px 10px;margin-left:var(--s2);background:var(--ok-bg);color:var(--ok);white-space:nowrap}
 .ibadge.warn{background:var(--warn-bg);color:var(--warn)}.ibadge.bad{background:var(--bad-bg);color:var(--bad)}
 .selected .row{flex-wrap:wrap}.selected label{display:block;margin:5px 0}
+.slide-panel{margin-top:var(--s3);padding-top:var(--s2);border-top:1px solid var(--line)}
+.slide-panel>p{margin:var(--s2) 0}
+.slide-point{padding:var(--s2) 0;border-bottom:1px solid var(--line-soft)}
+.slide-point label{margin:0}
+.slide-point input{width:7ch}
+.slide-point select{display:block}
+.slide-point .help{margin-right:auto}
+.slide-feedback{color:var(--warn)}
 #healthBody{line-height:1.7}#healthBody table{border-collapse:collapse;width:100%}#healthBody td{padding:3px 4px;border-bottom:1px solid var(--line-soft);vertical-align:top}#healthBody td:first-child{color:var(--text-muted);width:42%}
 .light{font-size:11px;border-radius:var(--r-pill);padding:1px 8px;margin-left:6px;vertical-align:middle;font-weight:var(--fw)}.light.ok{background:var(--ok-bg);color:var(--ok)}.light.warn{background:var(--warn-bg);color:var(--warn)}.light.bad{background:var(--bad-bg);color:var(--bad)}
 .issues{list-style:none;margin:var(--s2) 0 0;padding:0}

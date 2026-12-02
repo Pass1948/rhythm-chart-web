@@ -63,8 +63,14 @@ export function retimeChart(chart: ChartV2, newBpmEntries: BpmEntry[], newOffset
       for (const note of diff.notes) {
         const start = convert(note.tick);
         if (note.length_tick !== undefined) {
-          const end = convert(note.tick + note.length_tick);
-          note.length_tick = Math.max(1, end - start);
+          const oldLength = note.length_tick;
+          const end = convert(note.tick + oldLength);
+          const length = Math.max(1, end - start);
+          if (note.type === 'hold' && Array.isArray(note.slide_points) &&
+              note.slide_points.some((p) => p && p.offset_tick >= length && p.offset_tick < oldLength)) {
+            throw new Error(`[${diff.name}] 롱노트 #${note.id}의 경유점이 재계산한 꼬리에 닿거나 범위를 벗어납니다. 경유점을 옮기거나 박자 위치 유지로 다시 시도해 주세요.`);
+          }
+          note.length_tick = length;
         }
         note.tick = start;
       }

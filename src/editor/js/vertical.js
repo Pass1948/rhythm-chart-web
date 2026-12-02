@@ -1,7 +1,8 @@
 // 세로 편집기 (이번 버전의 메인 편집기): 시간이 아래→위로 흐르고 왼쪽·오른쪽 2레인이 나란히 있다.
 // 그리기와 마우스 조작만 담당하고, 둘 수 있는지의 판단은 edit_rules.js 에 맡긴다.
 import { FOUR_KEY_LABELS, LANE_BOTH, MIN_LONG_TICKS, burstCountForLength, burstLengthForCount, clampBurstCount, fitBurstLength, idsInArea, isLong, noteEnd, snapTick, toggleId, tryAdd, tryMoveGroup, tryUpdate, unionIds, burstRate } from './edit_rules.js';
-import { COLORS, drawBurst, drawHold, drawHoldBar, drawTap, drawTapBar } from './shapes.js';
+import { COLORS, drawBurst, drawHold, drawHoldBar, drawSlideHold, drawTap, drawTapBar } from './shapes.js';
+import { hitSlide, slideGeometry } from './slide_edit.ts';
 import { barHeight, circleRadius, longHitHalfW, noteDrawWidth, tapHit, tapOutlineHalf, tapPadPx } from './note_shape.js';
 import { fillWavePixels, stripWidth, waveColors } from './wave_strip.js';
 import { theme } from './theme.js';
@@ -153,6 +154,21 @@ export class VerticalEditor {
     return noteDrawWidth(n, this.laneW, S.shape, this.lanes); // 연타노트는 전체 레인 폭, 바 모양은 레인 폭의 90%
   }
 
+  slidePath(note) {
+    return this.lanes === 4 && note.slide_points?.length
+      ? slideGeometry(note, (tick, lane) => ({ x: this.laneCenter(lane), y: this.yOfTick(tick) }))
+      : null;
+  }
+
+  drawSlide(c, path, n, selected, pasteColor) {
+    c.save();
+    c.beginPath();
+    c.rect(GUTTER, PAD_TOP, this.right - GUTTER, this.h - PAD_TOP - PAD_BOTTOM);
+    c.clip();
+    drawSlideHold(c, path, Math.max(5, Math.min(12, this.barWidth(n) / 3)), selected, pasteColor);
+    c.restore();
+  }
+
   // 노트 하나를 모양 설정에 맞게 그린다 (g = noteGeom 결과)
   drawOne(c, n, g, sel) {
     const bar = S.shape === 'bar';
@@ -160,7 +176,9 @@ export class VerticalEditor {
       if (bar) drawTapBar(c, g.cx, g.y0, this.barWidth(n), barHeight(S.view.span), sel);
       else drawTap(c, g.cx, g.y0, circleRadius(this.laneW), sel);
     } else if (n.type === 'hold') {
-      if (bar) drawHoldBar(c, g.cx, g.y0, g.y1, this.barWidth(n), barHeight(S.view.span), sel);
+      const path = this.slidePath(n);
+      if (path) this.drawSlide(c, path, n, sel);
+      else if (bar) drawHoldBar(c, g.cx, g.y0, g.y1, this.barWidth(n), barHeight(S.view.span), sel);
       else drawHold(c, g.cx, g.y0, g.y1, this.barWidth(n), sel);
     } else {
       drawBurst(c, g.cx, g.y0, g.y1, this.barWidth(n), n.count, sel);
@@ -173,6 +191,12 @@ export class VerticalEditor {
     for (let i = list.length - 1; i >= 0; i--) {
       const n = list[i];
       const g = this.noteGeom(n);
+      const path = this.slidePath(n);
+      if (path && y >= PAD_TOP && y <= this.h - PAD_BOTTOM) {
+        const part = hitSlide(path, x, y, 8, HANDLE);
+        if (part) return { note: n, part: part === 'end' ? 'top' : part === 'start' ? 'bottom' : part };
+      }
+      if (path) continue;
       if (n.type !== 'burst' && n.lane !== this.laneOfX(x)) continue;
       if (n.type === 'tap') {
         if (tapHit(S.shape, x - g.cx, y - g.y0, this.laneW, S.view.span)) return { note: n, part: 'body' };
@@ -244,7 +268,7 @@ export class VerticalEditor {
       const mode = hit.part === 'top' ? 'resize-top' : hit.part === 'bottom' ? 'resize-bottom' : 'move';
       this.drag = {
         mode, id: hit.note.id, before, changed: false,
-        grab: this.tickOfY(y) - hit.note.tick, orig: { ...hit.note }, axisStart: y,
+        grab: this.tickOfY(y) - hit.note.tick, grabLane: lane, orig: { ...hit.note }, axisStart: y,
       };
       return;
     }
@@ -302,7 +326,8 @@ export class VerticalEditor {
     if (d.mode === 'move') {
       const moveTick = Math.abs(e.offsetY - d.axisStart) < 3 ? d.orig.tick + d.grab : ptr;
       const lane = this.laneOfX(x);
-      patch = movePatch(d.orig, moveTick, d.grab, lane < 0 ? note.lane : lane, step);
+      patch = movePatch(d.orig, moveTick, d.grab, lane, step, d.grabLane);
+      if (lane < 0) patch.lane = note.lane;
     }
     else if (d.mode === 'resize-top') patch = resizeEndPatch(note, ptr, step);
     else if (d.mode === 'resize-bottom') patch = resizeStartPatch(d.orig, ptr, step);
@@ -393,6 +418,11 @@ export class VerticalEditor {
       const n = { ...it, tick: tick + it.rel };
       const g = this.noteGeom(n);
       c.globalAlpha = 0.55;
+      const path = this.slidePath(n);
+      if (path) {
+        this.drawSlide(c, path, n, false, ok ? theme.pasteOk : theme.pasteBad);
+        continue;
+      }
       this.drawOne(c, n, g, false);
       c.globalAlpha = 0.9;
       c.strokeStyle = ok ? theme.pasteOk : theme.pasteBad; // 가능 = 초록 점선, 불가 = 빨강 점선
