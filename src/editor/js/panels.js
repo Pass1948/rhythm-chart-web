@@ -1,6 +1,6 @@
 // 패널: 왼쪽 열(곡 정보·검사·분석) 카드, 건강검진, 선택한 노트 패널, 대화상자. DOM 연결과 표시 갱신을 담당한다.
 import {
-  A, TRACK, applyTiming, cancelAnalyze, cancelPaste, copySelected, cutSelected, startPaste, togglePasteFlip, clearNotes, convertSelected, deleteSelected, exportChart, focusNote, generate, gridFitText, importFile, loadJson,
+  A, TRACK, applyTiming, cancelAnalyze, cancelPaste, copySelected, cutSelected, startPaste, togglePasteFlip, clearNotes, convertSelected, deleteSelected, exportChart, focusNote, focusTick, generate, gridFitText, importFile, loadJson,
   nudgeSelected, openSong, repickSoon, runAnalyze, save, saveSongInfo, startDemo, swapSelectedLane, updateSelected,
 } from './actions.js';
 import { BURST_MAX, BURST_MIN, FOUR_KEY_LABELS, TYPE_NAMES, burstRate, clampBurstCount, healthStats, isBurstNote, isLong, keyBadgeText, laneText, noteEnd } from './edit_rules.js';
@@ -491,9 +491,65 @@ export function renderAnalyze() {
 }
 
 // ---------- 건강검진 ----------
+function generationReasonLabel(label, reason) {
+  const codes = Object.entries(reason.by_code ?? {}).map(([code, count]) => `${code} ${count}`).join(', ');
+  return `${label} ${reason.count}${codes ? ` (${codes})` : ''}`;
+}
+
+function renderGenerationReasons(gen) {
+  const details = $('generationReasons');
+  const reasons = gen?.stats.drop_reasons;
+  details.hidden = !reasons;
+  if (!reasons) return;
+
+  const stages = [
+    ['격자 실패', reasons.grid], ['병합', reasons.merged], ['범위 밖', reasons.outside_range],
+    ['마디 예산', reasons.bar_budget], ['규칙', reasons.rules], ['보정 제외', reasons.repair_excluded],
+  ];
+  const repairs = [
+    ['보정으로 제거한 노트', reasons.repair.removed], ['단타로 변경', reasons.repair.to_tap], ['레인 이동', reasons.repair.moved],
+  ];
+  const excluded = stages.map(([label, reason]) => generationReasonLabel(label, reason)).join(', ');
+  const repaired = repairs.reduce((total, [, reason]) => total + reason.count, 0);
+  const repairWork = repaired ? `, 보정 작업 ${repaired}건` : '';
+  const chords = reasons.extra_chord_notes ? `, 동시타 +${reasons.extra_chord_notes}` : '';
+  details.querySelector('summary').textContent = `후보 ${reasons.candidate_count}개 → ${excluded}${repairWork}${chords} → 노트 ${gen.stats.total}개`;
+
+  const locations = $('generationReasonLocations');
+  locations.replaceChildren();
+  for (const [label, reason] of [...stages, ...repairs]) {
+    if (!reason.count) continue;
+    const title = document.createElement('div');
+    title.textContent = generationReasonLabel(label, reason);
+    const row = document.createElement('div');
+    row.className = 'row wrap';
+    for (const { tick, code } of reason.samples) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'ghost sm';
+      const place = tick < 0 ? `틱 ${tick}` : `${S.map.barBeat(tick)} · 틱 ${tick}`;
+      button.textContent = code ? `${place} · ${code}` : place;
+      button.addEventListener('click', () => {
+        if (document.body.dataset.layout !== 'pc' && document.body.dataset.tab === 'inspect') {
+          const editTab = document.querySelector('#tabBar button[data-tab="edit"]');
+          editTab?.click();
+          editTab?.focus();
+        }
+        const note = notes().find(n => n.tick === tick);
+        if (note) focusNote(note.id);
+        else focusTick(tick);
+      });
+      row.append(button);
+    }
+    locations.append(title, row);
+  }
+}
+
 export function renderHealth() {
   const body = $('healthBody');
   const list = $('issueList');
+  const gen = S.chart?.difficulties[S.diffIndex] === S.gen?.difficulty ? S.gen : null;
+  renderGenerationReasons(gen);
   if (!S.chart || !notes().length) {
     body.textContent = S.chart ? '노트가 아직 없습니다.' : '채보가 없습니다.';
     list.innerHTML = '';
@@ -525,12 +581,12 @@ export function renderHealth() {
     summary.textContent = [...counts].map(([key,count]) => key + ' ' + count + '건').join(' · ');
     body.append(summary);
   }
-  if (S.gen?.options_used?.changes?.length) {
+  if (gen?.options_used?.changes?.length) {
     const details = document.createElement('details');
     const title = document.createElement('summary');
     title.textContent = '생성 중 바뀐 노트';
     details.append(title);
-    for (const change of S.gen.options_used.changes) {
+    for (const change of gen.options_used.changes) {
       const row = document.createElement('div');
       row.textContent = formatTime(S.map.tickToAudioMs(change.tick)) + ' · ' + change.action;
       details.append(row);

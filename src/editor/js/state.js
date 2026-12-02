@@ -29,6 +29,7 @@ export const S = {
   view: { start: 0, span: 6000 },     // 세로 편집기가 보는 구간(음원 ms)
   tl: { start: 0, span: 20000 },      // 가로 타임라인이 보는 구간(음원 ms)
   issues: [],          // 서버 검증 결과 목록
+  gen: null,          // 열린 채보에 적용한 마지막 생성 결과
   pendingOffset: null, // 시작점 미세 조정 버튼을 누르는 중, 아직 반영 전의 새 시작점 (메트로놈이 먼저 따라간다)
   manual: null,        // 직접 고친 BPM·offset (분석 전에 보관)
   history: new History(200),
@@ -97,6 +98,7 @@ export function applyKeyMode(chart, mode) {
 
 export function setChart(chart) {
   S.chart = chart;
+  S.gen = null;
   syncKeyMode();
   S.diffIndex = 0;
   S.selectedId = null;

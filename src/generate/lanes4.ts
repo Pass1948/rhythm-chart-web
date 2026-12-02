@@ -1,11 +1,12 @@
 import type { ChartNote } from '../core/schema.ts';
 import { RESOLUTION } from '../core/schema.ts';
 import type { BpmMap } from '../core/timing.ts';
-import type { SnappedCandidate } from './types.ts';
+import type { GenerationChangeReason, RepairAction, SnappedCandidate } from './types.ts';
 import type { resolveOptions } from './generate.ts';
 import { thumbIssues } from './rules.ts';
 
-export function assignNotes(candidates:SnappedCandidate[], map:BpmMap, offset:number, end:number, opt:ReturnType<typeof resolveOptions>) {
+export function assignNotes(candidates:SnappedCandidate[], map:BpmMap, offset:number, end:number,
+  opt:ReturnType<typeof resolveOptions>, report?: (reason: GenerationChangeReason) => void) {
   const notes:ChartNote[]=[], changes:{tick:number,action:string}[]=[];
   const uses=[0,0,0,0];
   const r=opt.rules;
@@ -22,7 +23,22 @@ export function assignNotes(candidates:SnappedCandidate[], map:BpmMap, offset:nu
     });
     const nearby=notes.filter(n=>Math.abs(map.tickToMs(c.tick)-map.tickToMs(n.tick))<=Math.max(3000,r.run*150+300,r.handGap,r.laneGap));
     const n:ChartNote={id,tick:c.tick,lane:0,type:'tap'};
-    if (!lanes.some(lane=>{ n.lane=lane; return check([...nearby,n]); })) {
+    const failedCodes: string[][] = [];
+    if (!lanes.some(lane => {
+      n.lane = lane;
+      const issues = thumbIssues([...nearby,n],map,offset,r);
+      if (report && issues.length) {
+        const related = issues.filter(issue => issue.note_ids.includes(n.id));
+        failedCodes.push((related.length ? related : issues).map(issue => issue.code));
+      }
+      return issues.length === 0;
+    })) {
+      if (report) {
+        const preferred = failedCodes[0]!;
+        // 후보를 네 번 세지 않고, 모든 레인에 공통인 제약을 우선 기록한다.
+        const code = preferred.find(code => failedCodes.every(codes => codes.includes(code))) ?? preferred[0]!;
+        report({ change_index: changes.length, tick: c.tick, stage: 'rules', code });
+      }
       changes.push({tick:c.tick,action:'제외'});
       continue;
     }
@@ -79,10 +95,15 @@ export function assignNotes(candidates:SnappedCandidate[], map:BpmMap, offset:nu
     const n = affected[0];
     if (!n) throw new Error('규칙 위반 위치를 찾지 못했습니다.');
     let action = '제외';
+    let stage: RepairAction = 'removed';
     const original = n.lane;
     for (const lane of [0,1,2,3]) {
       n.lane = lane;
-      if (thumbIssues(notes,map,offset,r).length < issues.length) { action = '레인 이동'; break; }
+      if (thumbIssues(notes,map,offset,r).length < issues.length) {
+        action = '레인 이동';
+        stage = 'moved';
+        break;
+      }
     }
     if (action === '제외') {
       n.lane = original;
@@ -90,8 +111,10 @@ export function assignNotes(candidates:SnappedCandidate[], map:BpmMap, offset:nu
         n.type = 'tap';
         delete n.length_tick;
         action = '단타로 변경';
+        stage = 'to_tap';
       } else notes.splice(notes.indexOf(n),1);
     }
+    report?.({ change_index: changes.length, tick: n.tick, stage, code: issues[0]!.code, note_id: n.id });
     changes.push({tick:n.tick,action});
   }
   if (!check(notes)) throw new Error('생성 결과 규칙 검사 실패');

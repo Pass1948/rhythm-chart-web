@@ -13,6 +13,7 @@ export function snapCandidates(
   durationMs: number,
   step: number,
   toleranceMs: number,
+  report?: (stage: 'grid' | 'merged' | 'outside_range', tick: number) => void,
 ): [Map<number, SnappedCandidate>, number] {
   const kept = new Map<number, SnappedCandidate>();
   let dropped = 0;
@@ -21,15 +22,19 @@ export function snapCandidates(
     const tick = pyRound(bpmMap.msToTick(localMs) / step) * step;
     if (tick < 0) {
       dropped += 1;
+      report?.('outside_range', tick);
       continue;
     }
     const err = Math.abs(bpmMap.tickToMs(tick) - localMs);
     const finalMs = bpmMap.tickToMs(tick) + offsetMs;
     if (err > toleranceMs || (durationMs && finalMs > durationMs - 30)) {
       dropped += 1;
+      report?.(err > toleranceMs ? 'grid' : 'outside_range',
+        err > toleranceMs ? bpmMap.msToTickInt(localMs) : tick);
       continue;
     }
     const prev = kept.get(tick);
+    if (prev) report?.('merged', tick);
     if (!prev || c.strength > prev.strength) kept.set(tick, { ...c, tick, err_ms: err });
   }
   return [kept, dropped];

@@ -11,7 +11,8 @@ import { snapCandidates, selectByBarBudget } from './noteTypes.ts';
 import { assignNotes } from './lanes4.ts';
 import { fields } from './ruleFields.ts';
 import { thumbRules } from './rules.ts';
-import type { GenerateOptions, GenerateResult, NpsStats, TypeStats, ValidationSummary } from './types.ts';
+import type { CodedDropReasonCount, DropReasonCount, GenerateOptions, GenerateResult, GenerationChangeReason,
+  GenerationDropReasons, NpsStats, TypeStats, ValidationSummary } from './types.ts';
 
 export function resolveOptions(options:GenerateOptions={}, presets:Presets=loadPresets()) {
   const difficulty = (options.difficulty ?? 'NORMAL').toUpperCase().replace(/^GLITCH$/, 'GLIITCH');
@@ -78,6 +79,20 @@ export function validationSummary(chart: ChartV2, limit = 30): ValidationSummary
   };
 }
 
+const reasonCount = (): DropReasonCount => ({ count: 0, samples: [] });
+const codedCount = (): CodedDropReasonCount => ({ ...reasonCount(), by_code: {} });
+
+function recordReason(reason: DropReasonCount | CodedDropReasonCount, tick: number, code?: string) {
+  reason.count++;
+  if (reason.samples.length < 5 && !reason.samples.some(sample => sample.tick === tick && sample.code === code)) {
+    reason.samples.push(code === undefined ? { tick } : { tick, code });
+  }
+  if (code && 'by_code' in reason) {
+    const counts = reason.by_code;
+    counts[code] = (counts[code] ?? 0) + 1;
+  }
+}
+
 export function generateChart(analysis:AnalysisResult, options:GenerateOptions={}):GenerateResult {
   if (!analysis) throw new AnalysisError('먼저 분석을 해 주세요.');
   const opt=resolveOptions(options), timing=analysis.timing;
@@ -87,16 +102,36 @@ export function generateChart(analysis:AnalysisResult, options:GenerateOptions={
   const start=Math.max(0,options.range_start_ms ?? 0)+2000;
   const end=Math.min(duration,options.range_end_ms ?? duration)-1000;
   const step=4*RESOLUTION/opt.grid_division;
-  const [snapped,droppedGrid]=snapCandidates(analysis.candidates,map,offset,duration,step,opt.tolerance);
+  const reasons: GenerationDropReasons = {
+    candidate_count: analysis.candidates.length, kept_candidates: 0, extra_chord_notes: 0,
+    grid: reasonCount(), merged: reasonCount(), outside_range: reasonCount(), bar_budget: reasonCount(),
+    rules: codedCount(), repair_excluded: codedCount(),
+    repair: { removed: codedCount(), to_tap: codedCount(), moved: codedCount() },
+  };
+  const [snapped,droppedGrid]=snapCandidates(analysis.candidates,map,offset,duration,step,opt.tolerance,
+    (stage, tick) => recordReason(reasons[stage], tick));
   for (const tick of snapped.keys()) {
     const time=pyRound(map.tickToMs(tick)+offset);
-    if(time<start || time>end) snapped.delete(tick);
+    if(time<start || time>end) {
+      snapped.delete(tick);
+      recordReason(reasons.outside_range, tick);
+    }
   }
   const [selected]=selectByBarBudget(snapped,map,opt.nps,opt.rules.nps,0,
     p=>p<0.1 ? 0.75+p*2.5 : 1+Math.max(0,p-0.5)*0.4,true);
-  const {notes,changes}=assignNotes(selected,map,offset,end,opt);
+  const changeReasons: GenerationChangeReason[] = [];
+  const repairExclusions = new Map<number, string>();
+  const {notes,changes}=assignNotes(selected,map,offset,end,opt, reason => {
+    const { stage, tick, code } = reason;
+    changeReasons.push(reason);
+    recordReason(stage === 'rules' ? reasons.rules : reasons.repair[stage], tick, code);
+    if (stage === 'removed') repairExclusions.set(tick, code);
+  });
   const budgetTicks = new Set(selected.map(c => c.tick));
-  for (const tick of snapped.keys()) if (!budgetTicks.has(tick)) changes.push({tick,action:"마디 예산으로 제외"});
+  for (const tick of snapped.keys()) if (!budgetTicks.has(tick)) {
+    changes.push({tick,action:"마디 예산으로 제외"});
+    recordReason(reasons.bar_budget, tick);
+  }
   const chart=newChart(analysis.song,'','',Math.round(duration),offset);
   chart.keyMode=chart.lanes=4;
   chart.song.audio_sha256=analysis.audio_sha256 ?? '';
@@ -104,13 +139,21 @@ export function generateChart(analysis:AnalysisResult, options:GenerateOptions={
   chart.timing.grid_map=[{tick:0,division:opt.grid_division}];
   chart.difficulties=[{name:opt.difficulty,level:0,notes}];
   const stats=typeStats(notes), kept=new Set(notes.map(n=>n.tick));
+  for (const [tick, code] of repairExclusions) {
+    if (!kept.has(tick)) recordReason(reasons.repair_excluded, tick, code);
+  }
+  reasons.kept_candidates = kept.size;
+  reasons.extra_chord_notes = notes.length - kept.size;
+  stats.drop_reasons = reasons;
   const strong=[...snapped.keys()].filter(t=>(t-map.entryAt(t).tick)%RESOLUTION===0);
   stats.process={dropped_grid:droppedGrid,drop_ratio:snapped.size ? 1-kept.size/snapped.size : 0,
-    strong_beat_retention:strong.length ? strong.filter(t=>kept.has(t)).length/strong.length : 1};
+    strong_beat_retention:strong.length ? strong.filter(t=>kept.has(t)).length/strong.length : 1,
+    dropped_merged:reasons.merged.count,dropped_range:reasons.outside_range.count,dropped_bar_budget:reasons.bar_budget.count,
+    dropped_rules:reasons.rules.count,dropped_repair:reasons.repair_excluded.count};
   stats.nps=npsStats(notes,map);
   stats.design_mode='unified';
   stats.rule_problems=0;
   return {notes,chart,difficulty:chart.difficulties[0]!,stats,timing:{...chart.timing,audio_offset_ms:offset,source:timing.source},
     validation:validationSummary(chart,Infinity),messages:[`4키 노트 ${notes.length}개, 롱노트 ${stats.hold}개`],
-    options_used:{...opt,changes}};
+    options_used:{...opt,changes,change_reasons:changeReasons}};
 }

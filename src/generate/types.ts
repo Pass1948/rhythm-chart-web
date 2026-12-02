@@ -94,6 +94,41 @@ export interface NpsStats {
   max: number;
   p90: number;
 }
+
+export interface DropReasonCount {
+  count: number;
+  samples: { tick: number; code?: string }[];
+}
+
+export interface CodedDropReasonCount extends DropReasonCount {
+  by_code: Record<string, number>;
+}
+
+export type RepairAction = 'removed' | 'to_tap' | 'moved';
+
+/** 단계별 후보 탈락과, 그와 별도로 집계하는 노트 보정 작업. */
+export interface GenerationDropReasons {
+  candidate_count: number;
+  kept_candidates: number;
+  extra_chord_notes: number;
+  grid: DropReasonCount;
+  merged: DropReasonCount;
+  outside_range: DropReasonCount;
+  bar_budget: DropReasonCount;
+  rules: CodedDropReasonCount;
+  repair_excluded: CodedDropReasonCount;
+  repair: Record<RepairAction, CodedDropReasonCount>;
+}
+
+/** 기존 options_used.changes 항목에 붙이는 규칙 근거. */
+export interface GenerationChangeReason {
+  change_index: number;
+  tick: number;
+  stage: 'rules' | RepairAction;
+  code: string;
+  note_id?: number;
+}
+
 export interface TypeStats {
   total: number;
   tap: number;
@@ -103,6 +138,7 @@ export interface TypeStats {
   requested_percent?: { tap: number; hold: number };
   nps?: NpsStats;
   process?: Record<string, number>;
+  drop_reasons?: GenerationDropReasons;
   design_mode?: string;
   rule_problems?: number;
 }
@@ -120,6 +156,6 @@ export interface GenerateResult {
   stats: TypeStats;
   validation: ValidationSummary;
   messages: string[];
-  options_used: Record<string, unknown>;
+  options_used: Record<string, unknown> & { change_reasons?: GenerationChangeReason[] };
   chart: ChartV2;
 }

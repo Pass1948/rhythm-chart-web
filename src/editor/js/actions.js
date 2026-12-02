@@ -717,7 +717,11 @@ export function focusNote(id) {
   const n = notes().find((x) => x.id === id);
   if (!n) return;
   select(id);
-  const ms = S.map.tickToAudioMs(n.tick);
+  focusTick(n.tick);
+}
+
+export function focusTick(tick) {
+  const ms = S.map.tickToAudioMs(tick);
   S.view.start = Math.max(0, ms - S.view.span * 0.4);
   A.vertical.clampView();
   S.tl.start = Math.max(0, ms - S.tl.span * 0.3);
