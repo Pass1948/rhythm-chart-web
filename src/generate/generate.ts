@@ -13,6 +13,7 @@ import { fields } from './ruleFields.ts';
 import { generationDifficultyKey, thumbRules } from './rules.ts';
 import { applyMusicalEvidence } from './evidence.ts';
 import { projectStructure, reuseRhythms } from './structure.ts';
+import { addAutomaticSlides } from './slides.ts';
 import type { CodedDropReasonCount, DropReasonCount, GenerateOptions, GenerateResult, GenerationChangeReason,
   GenerationDropReasons, NpsStats, TypeStats, ValidationSummary } from './types.ts';
 
@@ -53,7 +54,8 @@ export function resolveOptions(options:GenerateOptions={}, presets:Presets=loadP
 }
 export function npsStats(notes: ChartNote[], bpmMap: BpmMap): NpsStats {
   if (!notes.length) return { avg: 0.0, max: 0.0, p90: 0.0 };
-  const times = notes.map((n) => bpmMap.tickToMs(n.tick)).sort((a, b) => a - b).map((t) => t / 1000.0);
+  const times = notes.flatMap(n => [n.tick, ...(n.slide_points ?? []).map(point => n.tick + point.offset_tick)])
+    .map(tick => bpmMap.tickToMs(tick) / 1000.0).sort((a, b) => a - b);
   const span = Math.max(times[times.length - 1]! - times[0]!, 1.0);
   const counts: number[] = [];
   let j = 0;
@@ -150,7 +152,7 @@ export function generateChart(analysis:AnalysisResult, options:GenerateOptions={
   const selected = repeatRhythms?.candidates ?? budgeted;
   const changeReasons: GenerationChangeReason[] = [];
   const repairExclusions = new Map<number, string>();
-  const {notes,changes,repeatLanes}=assignNotes(selected,map,offset,end,opt, reason => {
+  const {notes: assigned,changes,repeatLanes}=assignNotes(selected,map,offset,end,opt, reason => {
     const { stage, tick, code } = reason;
     changeReasons.push(reason);
     recordReason(stage === 'rules' ? reasons.rules : reasons.repair[stage], tick, code);
@@ -171,13 +173,24 @@ export function generateChart(analysis:AnalysisResult, options:GenerateOptions={
   chart.timing.bpm_map=map.toList();
   chart.timing.grid_map=hasMusicalEvidence ? map.entries.map(({ tick }) => ({tick,division:opt.grid_division})) :
     [{tick:0,division:opt.grid_division}];
-  chart.difficulties=[{name:opt.difficulty,level:0,notes}];
-  const stats=typeStats(notes), kept=new Set(notes.map(n=>n.tick));
+  chart.difficulties=[{name:opt.difficulty,level:0,notes:assigned}];
+  const automatic = hasMusicalEvidence && (opt.difficulty === 'HARD' || opt.difficulty === 'GLIITCH')
+    ? addAutomaticSlides(chart, map, snapped, opt.rules, structure, {
+      endTick: map.msToTick(end - offset), rests: evidence?.rests ?? [],
+    }) : undefined;
+  const notes = automatic?.notes ?? assigned;
+  chart.difficulties[0]!.notes = notes;
+  const stats=typeStats(notes), kept=new Set(assigned.map(n=>n.tick));
+  if (automatic) stats.slides = automatic.stats;
+  for (const note of notes) {
+    if (note.slide_points?.length) changes.push({ tick: note.tick, action: '슬라이드 롱노트' });
+  }
   for (const [tick, code] of repairExclusions) {
     if (!kept.has(tick)) recordReason(reasons.repair_excluded, tick, code);
   }
   reasons.kept_candidates = kept.size;
-  reasons.extra_chord_notes = notes.length - kept.size;
+  // A merged hold head remains a playable input at its slide checkpoint.
+  reasons.extra_chord_notes = assigned.length - kept.size;
   stats.drop_reasons = reasons;
   if (structure && repeatRhythms) {
     stats.structure = {
@@ -194,7 +207,8 @@ export function generateChart(analysis:AnalysisResult, options:GenerateOptions={
   stats.nps=npsStats(notes,map);
   stats.design_mode='unified';
   stats.rule_problems=0;
+  const slideMessage = stats.slides?.slides ? `, 슬라이드 ${stats.slides.slides}개` : '';
   return {notes,chart,difficulty:chart.difficulties[0]!,stats,timing:{...chart.timing,audio_offset_ms:offset,source:timing.source},
-    validation:validationSummary(chart,Infinity),messages:[`4키 노트 ${notes.length}개, 롱노트 ${stats.hold}개`],
+    validation:validationSummary(chart,Infinity),messages:[`4키 노트 ${notes.length}개, 롱노트 ${stats.hold}개${slideMessage}`],
     options_used:{...opt,changes,change_reasons:changeReasons}};
 }

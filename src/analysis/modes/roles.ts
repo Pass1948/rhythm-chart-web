@@ -1,7 +1,7 @@
 import { HOP } from '../detect.ts';
 import { ANALYSIS_SR } from '../prepare.ts';
 import type { Candidate, RoleScores } from '../types.ts';
-import { primaryRole } from '../candidateEvidence.ts';
+import { primaryRole, SLIDE_CONTINUITY_MS } from '../candidateEvidence.ts';
 import { percussionMask } from './hpss.ts';
 import { buildPitchClassTable } from './melody.ts';
 import { DRUMS, VOCAL, hasStereoEnergy } from './modeConfig.ts';
@@ -221,6 +221,18 @@ export function collectRoles(sampleCount: number, stereo?: StereoInput, reuseVoc
     return after >= 0.5 * before && chromaChange(Math.max(0, t - 6), Math.min(frames - 1, t + 4)) >= 0.25;
   }
 
+  function remainsAudibleThrough(role: Role, attackMs: number): boolean {
+    if (role === 'perc') return false;
+    const frame = frameAt(attackMs);
+    if (frame < 8 || frame + 6 >= frames) return false;
+    const before = peakPower(role, frame - 8, frame - 4);
+    if (before <= EPSILON || chromaChange(frame - 6, frame + 6) >= 0.18) return false;
+    for (let i = frame - 4; i <= frame + 5; i++) {
+      if (power(role, i) < 0.30 * before || chromaChange(frame - 6, i) >= 0.25) return false;
+    }
+    return true;
+  }
+
   function sustain(role: Role, timeMs: number, reattack: number | undefined): number {
     const isPerc = role === 'perc';
     const start = frameAt(timeMs);
@@ -264,7 +276,14 @@ export function collectRoles(sampleCount: number, stereo?: StereoInput, reuseVoc
         const roleAttacks = attacks[role];
         while (next[role] < roleAttacks.length && roleAttacks[next[role]]! <= candidate.time_ms + MIN_REATTACK_MS) next[role]++;
         candidate.roles = roles;
-        candidate.sustain_ms_role = sustain(role, candidate.time_ms, roleAttacks[next[role]]);
+        const attack = roleAttacks[next[role]];
+        const duration = sustain(role, candidate.time_ms, attack);
+        candidate.sustain_ms_role = duration;
+        if (attack !== undefined && Math.abs(candidate.time_ms + duration - attack) < 0.1 &&
+            remainsAudibleThrough(role, attack)) {
+          const through = sustain(role, candidate.time_ms, roleAttacks[next[role] + 1]);
+          if (candidate.time_ms + through >= attack + SLIDE_CONTINUITY_MS) candidate.sustain_ms_continuous = through;
+        }
       }
     },
   };

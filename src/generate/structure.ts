@@ -5,7 +5,7 @@ import { barStartAt } from './rules.ts';
 import { ONSET_STRENGTH, ONSET_WINDOW_MS, TIME_EPSILON_MS } from './evidence.ts';
 import type { SnappedCandidate } from './types.ts';
 
-interface RepeatSpan {
+export interface RepeatSpan {
   start: number;
   end: number;
   source: number;

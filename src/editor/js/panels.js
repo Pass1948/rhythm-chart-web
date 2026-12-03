@@ -513,7 +513,9 @@ function renderGenerationReasons(gen) {
   const repaired = repairs.reduce((total, [, reason]) => total + reason.count, 0);
   const repairWork = repaired ? `, 보정 작업 ${repaired}건` : '';
   const chords = reasons.extra_chord_notes ? `, 동시타 +${reasons.extra_chord_notes}` : '';
-  details.querySelector('summary').textContent = `후보 ${reasons.candidate_count}개 → ${excluded}${repairWork}${chords} → 노트 ${gen.stats.total}개`;
+  const checkpoints = gen.stats.slides?.checkpoints ?? 0;
+  const slides = checkpoints ? `, 슬라이드 경유점 전환 ${checkpoints}개` : '';
+  details.querySelector('summary').textContent = `후보 ${reasons.candidate_count}개 → ${excluded}${repairWork}${chords}${slides} → 노트 ${gen.stats.total}개`;
 
   const locations = $('generationReasonLocations');
   locations.replaceChildren();

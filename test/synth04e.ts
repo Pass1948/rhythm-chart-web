@@ -77,6 +77,24 @@ export function makeAnalysis(cands: Candidate[], bpm: number, offsetMs: number, 
   };
 }
 
+/** Controlled candidates for an original phrase and a repeat with two overlapping sustained holds. */
+export function repeatingSlideAnalysis(): AnalysisResult {
+  const onset = (time_ms: number, strength = 0.75, sustain_ms_role = 50): Candidate => ({
+    time_ms, strength, sustain_ms_role, duration_ms: 50, band: 'mid',
+    roles: { perc: 0.1, harm: 0.9, vocal: 0.2 },
+  });
+  const backing = Array.from({ length: 59 }, (_, i) => 8000 + i * 500)
+    .filter(time => time < 40_000 && (time < 10_000 || time > 14_000)).map(time => onset(time));
+  const analysis = makeAnalysis([
+    onset(2500, 0.99, 1250), onset(3500, 0.91, 900), onset(5000), onset(5500),
+    onset(10_500, 0.9, 1250), onset(11_500, 0.82, 900), onset(13_000), onset(13_500), ...backing,
+  ], 120, 0, 42_000);
+  analysis.structure = { sections: [{ start_ms: 0, end_ms: 42_000, energy: 1 }], repeats: [
+    { source_start_ms: 2000, source_end_ms: 6000, start_ms: 10_000, end_ms: 14_000, occurrence: 2, similarity: 1 },
+  ] };
+  return analysis;
+}
+
 /** 단일 BPM 기준 합성 곡(120BPM, 96박 = 48초) */
 export function singleBpmAnalysis(): AnalysisResult {
   const beats = beatTimes([{ bpm: 120, beats: 96 }], 500);

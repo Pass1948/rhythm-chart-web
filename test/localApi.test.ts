@@ -183,6 +183,16 @@ describe('로컬 API: 곡 흐름', () => {
     expect((await api.analysis(id)).structure?.sections.length).toBeGreaterThan(0);
   });
 
+  it('구간 정보가 있어도 이전 버전 분석은 같은 설정으로 갱신할 수 있다', async () => {
+    const { id } = await importAndAnalyze();
+    const previous: AnalysisResult = await api.analysis(id);
+    await store.saveAnalysis(id, { ...previous, version: '0.1.0' });
+    expect(await api.analyze({ song: id, detector: 'hybrid', sensitivity: 60 }))
+      .toEqual({ started: true, finished: false });
+    await waitForAnalysis(id);
+    expect((await api.analysis(id)).version).toBe(previous.version);
+  });
+
   it('분석 취소: 상태가 canceled 가 되고 결과를 저장하지 않는다', async () => {
     let reject: (e: unknown) => void = () => undefined;
     configureLocalApi({

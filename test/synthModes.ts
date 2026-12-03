@@ -64,3 +64,20 @@ export function makeDrumMelody(o: DrumMelodyOptions): DrumMelody {
   if (peak > 0) for (let i = 0; i < n; i++) y[i]! *= 0.99 / peak;
   return { samples: y, drumHits: o.noDrums ? [] : drums.hits, melodyOnsets };
 }
+
+/** Repeated chords with an accent inside each continuous note. */
+export function makeRepeatedAccentedChords(): Float32Array {
+  const { samples } = makeSyntheticDrums({ bpm: 120, seconds: 38, startMs: 0 });
+  for (let i = 0; i < samples.length; i++) samples[i]! *= 0.2;
+  for (const start of [2500, 10_500, 18_500]) {
+    const from = Math.round(start * SR / 1000);
+    const end = Math.round((start + 2800) * SR / 1000);
+    samples.fill(0, from - 2000, end);
+    for (const pitch of [196, 261.63, 329.63]) addTone(samples, start, pitch, 2.15, 0.18);
+    for (let i = from + SR; i < end; i++) {
+      const sinceAccentMs = ((i - from) - SR) * 1000 / SR;
+      samples[i]! *= 1 + 0.52 * Math.min(1, sinceAccentMs / 12);
+    }
+  }
+  return samples;
+}

@@ -1,5 +1,5 @@
 import type { AnalysisResult, Candidate } from '../analysis/types.ts';
-import { candidateSustainMs } from '../analysis/candidateEvidence.ts';
+import { candidateSustainMs, primaryRole, roleSustainEndMs, SLIDE_CONTINUITY_MS } from '../analysis/candidateEvidence.ts';
 import { chartKeyMode, fourKeyHand, noteEndTick, RESOLUTION, ticksPerBar } from '../core/schema.ts';
 import type { ChartNote, ChartV2, Difficulty } from '../core/schema.ts';
 import { BpmMap, chartMs } from '../core/timing.ts';
@@ -240,14 +240,37 @@ function intensityCorrelation(bars: Bar[], missing?: MissingReason):
   return { value: Math.max(-1, Math.min(1, correlation)), details };
 }
 
+function slideHasSustain({ note, ms }: Head, candidates: Candidate[], map: BpmMap, duration: number): boolean {
+  if (!note.slide_points?.length) return false;
+  type Role = ReturnType<typeof primaryRole>;
+  const start = map.tickToMs(note.tick);
+  const checkpointTimes = [ms, ...note.slide_points.map(point => ms + map.tickToMs(note.tick + point.offset_tick) - start)];
+  let prior: Map<Role, number> | undefined;
+  for (const [i, at] of checkpointTimes.entries()) {
+    const covered = new Map<Role, number>();
+    for (const c of nearby(candidates, at)) {
+      const end = roleSustainEndMs(c, i + 1 < checkpointTimes.length);
+      if (!c.roles || end === undefined) continue;
+      const role = primaryRole(c.roles);
+      if (prior && (prior.get(role) ?? -Infinity) < Math.max(c.time_ms, at) + SLIDE_CONTINUITY_MS) continue;
+      covered.set(role, Math.max(covered.get(role) ?? -Infinity, end));
+    }
+    if (!covered.size) return false;
+    prior = covered;
+  }
+  return [...(prior?.values() ?? [])].some(end => end >= ms + duration - 1);
+}
+
 function holdSupport(heads: Head[], candidates: Candidate[], map: BpmMap, missing?: MissingReason):
   Metric<number, { holdCount: number; supportedNoteIds: number[] }> {
   const holds = heads.filter(({ note }) => note.type === 'hold');
   const supportedNoteIds: number[] = [];
   if (missing) return { value: null, details: { holdCount: holds.length, supportedNoteIds }, reason: missing };
-  for (const { note, ms } of holds) {
+  for (const head of holds) {
+    const { note, ms } = head;
     const duration = map.tickToMs(noteEndTick(note)) - map.tickToMs(note.tick);
-    if (nearby(candidates, ms).some(candidate => candidateSustainMs(candidate) + TIME_EPSILON_MS >= duration * 0.7)) supportedNoteIds.push(note.id);
+    if (nearby(candidates, ms).some(candidate => candidateSustainMs(candidate) + TIME_EPSILON_MS >= duration * 0.7) ||
+        slideHasSustain(head, candidates, map, duration)) supportedNoteIds.push(note.id);
   }
   const details = { holdCount: holds.length, supportedNoteIds };
   return holds.length ? { value: supportedNoteIds.length / holds.length, details } :

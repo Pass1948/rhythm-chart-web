@@ -3,6 +3,7 @@
  */
 import type { BpmEntry, ChartNote, ChartV2, Difficulty } from '../core/schema.ts';
 import type { Candidate } from '../analysis/types.ts';
+import type { AutomaticSlideStats } from './slides.ts';
 
 /** 노트 종류 판별 결과(레인이 정해지기 전의 계획) */
 export interface NotePlan {
@@ -141,6 +142,7 @@ export interface TypeStats {
   nps?: NpsStats;
   process?: Record<string, number>;
   drop_reasons?: GenerationDropReasons;
+  slides?: AutomaticSlideStats;
   structure?: {
     sections: number;
     repeat_candidates: number;

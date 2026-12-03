@@ -25,7 +25,7 @@ export const BANDS = ['low', 'mid', 'high'] as const;
 export type Band = (typeof BANDS)[number];
 
 /** 분석 방식이 바뀌면 올려서 옛 저장 결과를 무시한다 */
-export const ANALYSIS_VERSION = '0.1.0';
+export const ANALYSIS_VERSION = '0.2.0';
 
 /** 분석 옵션 */
 export interface AnalyzeOptions {
@@ -60,6 +60,8 @@ export interface Candidate {
   roles?: RoleScores;
   /** 가장 높은 성분 점수의 에너지로 잰 지속시간(ms, 소수 첫째 자리). */
   sustain_ms_role?: number;
+  /** Optional evidence that the same sustained component remains audible through a later attack. */
+  sustain_ms_continuous?: number;
 }
 
 export interface BpmCandidate {

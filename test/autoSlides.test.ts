@@ -1,0 +1,188 @@
+import { describe, expect, it } from 'vitest';
+import type { Candidate } from '../src/analysis/types.ts';
+import { exportUnity, newChart, validateIssues } from '../src/core/index.ts';
+import type { ChartNote } from '../src/core/schema.ts';
+import { BpmMap } from '../src/core/timing.ts';
+import { thumbRules } from '../src/generate/rules.ts';
+import { addAutomaticSlides } from '../src/generate/slides.ts';
+import { generateChart } from '../src/generate/index.ts';
+import { npsStats } from '../src/generate/generate.ts';
+import { analyzeAudio } from '../src/analysis/analyze.ts';
+import { chartMetrics } from '../src/generate/metrics.ts';
+import { simulateAllPerfect } from '../src/chartPlay/allPerfect.ts';
+import { toPlayChart } from '../src/chartPlay/toPlayChart.ts';
+import { GAME_CONFIG } from '../src/play/core/config/gameConfig.ts';
+import { ruleDifficulty } from '../src/play/playController.ts';
+import { makeAnalysis, repeatingSlideAnalysis } from './synth04e.ts';
+import { makeRepeatedAccentedChords } from './synthModes.ts';
+
+const harmonic = { perc: 0.1, harm: 0.9, vocal: 0.2 };
+const vocal = { perc: 0.1, harm: 0.4, vocal: 0.9 };
+const hold = (id: number, tick: number, lane: number, length_tick = 960): ChartNote =>
+  ({ id, tick, lane, type: 'hold', length_tick });
+const tap = (id: number, tick: number, lane: number): ChartNote => ({ id, tick, lane, type: 'tap' });
+const pad = (start = 30_720) => Array.from({ length: 32 }, (_, i) => tap(100 + i, start + i * 960, i % 4));
+
+function fixture(notes: ChartNote[], difficulty = 'HARD') {
+  const chart = newChart('', '', '', 40_000);
+  chart.lanes = chart.keyMode = 4;
+  chart.timing.bpm_map[0]!.bpm = 120;
+  chart.difficulties = [{ name: difficulty, level: 0, notes }];
+  const map = new BpmMap(chart.timing.bpm_map);
+  const source = new Map<number, Candidate>();
+  for (const note of notes.filter(note => note.type === 'hold')) {
+    source.set(note.tick, { time_ms: map.tickToMs(note.tick), strength: 0.7, band: 'mid',
+      duration_ms: 1100, sustain_ms_role: 1100, roles: harmonic });
+  }
+  const generate = (repeats: { start: number; end: number; source: number; occurrence: number }[] = []) =>
+    addAutomaticSlides(chart, map, source, thumbRules(difficulty), { sections: [], repeats });
+  return { chart, map, source, generate };
+}
+
+describe('automatic slide postprocessing', () => {
+  it('connects sustained adjacent holds at the original onset and exports the existing slide format', () => {
+    const original = [hold(1, 3840, 0), hold(2, 5280, 1), ...pad()];
+    const { chart, generate } = fixture(original);
+    const result = generate();
+    expect(result.notes[0]).toEqual({ ...original[0], length_tick: 3360,
+      slide_points: [{ lane: 1, offset_tick: 1440, shape: 'slant' }] });
+    expect(result.notes).toHaveLength(original.length - 1);
+    expect(result.stats).toMatchObject({ slides: 1, checkpoints: 1, mirrored_repeats: 0 });
+    expect(chart.difficulties[0]!.notes).toEqual(original);
+    chart.difficulties[0]!.notes = result.notes;
+    expect(validateIssues(chart)).toEqual([]);
+    expect(exportUnity(chart).format).toBe('four-key-unity.v3');
+  });
+
+  it.each(['different role', 'ends at next attack', 'legacy estimate only', 'invalid continuous estimate'])(
+    'keeps ordinary holds when the continuous sound evidence is missing (%s)', kind => {
+      const input = [hold(1, 3840, 0), hold(2, 5280, 1), ...pad()];
+      const { source, generate } = fixture(input);
+      if (kind === 'different role') source.get(5280)!.roles = vocal;
+      else if (kind === 'ends at next attack') source.get(3840)!.sustain_ms_role = 750;
+      else if (kind === 'legacy estimate only') delete source.get(3840)!.sustain_ms_role;
+      else Object.assign(source.get(3840)!, { sustain_ms_role: 750, sustain_ms_continuous: NaN });
+      expect(generate().notes).toEqual(input);
+    },
+  );
+
+  it('reuses a source slide with mirrored lanes and the same checkpoint shape in a detected repeat', () => {
+    const input = [hold(1, 3840, 0), hold(2, 5280, 1),
+      hold(3, 19200, 0), hold(4, 20640, 1), ...pad()];
+    const { source, generate } = fixture(input);
+    source.get(5280)!.strength = 0.93;
+    source.get(20640)!.strength = 0.92;
+    const result = generate([{ source: 3840, start: 19200, end: 26880, occurrence: 2 }]);
+    expect(result.notes.slice(0, 2)).toEqual([
+      { ...input[0], length_tick: 3360, slide_points: [{ lane: 1, offset_tick: 1440, shape: 'rect' }] },
+      { ...input[2], lane: 3, length_tick: 3360, slide_points: [{ lane: 2, offset_tick: 1440, shape: 'rect' }] },
+    ]);
+    expect(result.stats.mirrored_repeats).toBe(1);
+    source.get(20640)!.strength = 0.6;
+    expect(generate([{ source: 3840, start: 19200, end: 26880, occurrence: 2 }]).notes.slice(1, 3))
+      .toEqual(input.slice(2, 4));
+  });
+
+  it('retains the repeated holds when a proposed mirror conflicts with a tap near the new head', () => {
+    const input = [hold(1, 3840, 0), hold(2, 5280, 1), tap(5, 18960, 3),
+      hold(3, 19200, 0), hold(4, 20640, 1), ...pad()];
+    const result = fixture(input).generate([{ source: 3840, start: 19200, end: 26880, occurrence: 2 }]);
+    expect(result.stats).toMatchObject({ slides: 1, mirrored_repeats: 0 });
+    expect(result.notes.slice(1, 4)).toEqual(input.slice(2, 5));
+  });
+
+  it('allows a single opposing tap only on a GLIITCH slide that stays in one hand', () => {
+    const input = [hold(1, 3840, 0), tap(3, 4560, 2), hold(2, 5280, 1), ...pad()];
+    expect(fixture(input).generate().notes).toEqual(input);
+    const result = fixture(input, 'GLIITCH').generate();
+    expect(result.stats.slides).toBe(1);
+    expect(result.notes.find(note => note.id === 3)).toEqual(input[1]);
+    const crossing = [input[0]!, input[1]!, hold(2, 5280, 2), ...pad()];
+    expect(fixture(crossing, 'GLIITCH').generate().notes).toEqual(crossing);
+  });
+
+  it('reserves two-lane moves for GLIITCH and leaves low difficulties untouched', () => {
+    const input = [hold(1, 3840, 0), hold(2, 5280, 2), ...pad()];
+    expect(fixture(input).generate().notes).toEqual(input);
+    expect(fixture(input, 'GLIITCH').generate().notes[0]?.slide_points?.[0]?.lane).toBe(2);
+    const adjacent = [input[0]!, hold(2, 5280, 1), ...pad()];
+    for (const difficulty of ['EASY', 'NORMAL']) expect(fixture(adjacent, difficulty).generate().notes).toEqual(adjacent);
+  });
+
+  it('uses the section quota even when analysis detected just one section', () => {
+    const chains = [3840, 26_880, 46_080].flatMap((tick, i) => [
+      hold(1 + 2 * i, tick, 0), hold(2 + 2 * i, tick + 1440, 1),
+    ]);
+    const backing = Array.from({ length: 60 }, (_, i) => tap(100 + i, 57_600 + 960 * i, i % 4));
+    const { chart, map, source } = fixture([...chains, ...backing]);
+    chart.song.duration_ms = 65_000;
+    const result = addAutomaticSlides(chart, map, source, thumbRules('HARD'), {
+      sections: [{ start_ms: 0, end_ms: 65_000, energy: 1 }], repeats: [],
+    });
+    expect(result.stats).toMatchObject({ eligible_groups: 3, slides: 2, checkpoints: 2 });
+  });
+
+  it('can join a brief audio-backed overlap without shortening either original hold', () => {
+    const next = hold(2, 5280, 2);
+    const eligible = fixture([hold(1, 3840, 0, 1680), next, ...pad()], 'GLIITCH').generate();
+    expect(eligible.notes[0]).toMatchObject({ length_tick: 3360, slide_points: [{ lane: 2, offset_tick: 1440 }] });
+    const tooLong = [hold(1, 3840, 0, 2160), next, ...pad()];
+    expect(fixture(tooLong, 'GLIITCH').generate().notes).toEqual(tooLong);
+  });
+
+  it('runs after ordinary generation and accounts for the retained checkpoint as a playable input', () => {
+    const onset = (time_ms: number, strength: number, sustain_ms_role = 50): Candidate =>
+      ({ time_ms, strength, sustain_ms_role, duration_ms: 50, band: 'mid', roles: harmonic });
+    const candidates = [onset(2500, 0.99, 1250), onset(3500, 0.91, 900),
+      ...Array.from({ length: 40 }, (_, i) => onset(8000 + 500 * i, 0.75))];
+    const generated = generateChart(makeAnalysis(candidates, 120, 0, 35_000), {
+      difficulty: 'GLIITCH', four_key_simultaneous: 0,
+    });
+    expect(generated.notes[0]?.slide_points).toEqual([{ offset_tick: 1920, lane: 2, shape: 'rect' }]);
+    expect(generated.stats.slides).toMatchObject({ slides: 1, checkpoints: 1 });
+    expect(generated.stats.drop_reasons!.kept_candidates).toBe(generated.notes.length + 1);
+    expect(generated.stats.drop_reasons!.extra_chord_notes).toBe(0);
+    expect(generated.validation).toMatchObject({ error_count: 0, warning_count: 0 });
+  });
+
+  it('includes the checkpoints in input density', () => {
+    const { map } = fixture([]);
+    const slide = { ...hold(1, 3840, 0, 2400), slide_points: [{ offset_tick: 1440, lane: 1 as const, shape: 'slant' as const }] };
+    expect(npsStats([slide], map)).toEqual(npsStats([tap(1, 3840, 0), tap(2, 5280, 1)], map));
+  });
+
+  it('takes repeat information through generation, Unity export and the play simulation', () => {
+    const analysis = repeatingSlideAnalysis();
+    const result = generateChart(analysis, { difficulty: 'GLIITCH' });
+    expect(result.stats.slides).toMatchObject({ slides: 2, checkpoints: 2, mirrored_repeats: 1 });
+    expect(result.notes.filter(note => note.slide_points).map(note => [note.lane, note.slide_points![0]!.lane]))
+      .toEqual([[0, 2], [3, 1]]);
+    expect(chartMetrics(result.chart, analysis).m6.value).toBe(1);
+    const disconnected = { ...analysis, candidates: analysis.candidates.map(candidate =>
+      candidate.time_ms === 2500 ? { ...candidate, sustain_ms_role: 1000 } : candidate) };
+    expect(chartMetrics(result.chart, disconnected).m6.value).toBe(0.5);
+    const exported = exportUnity(result.chart);
+    const playable = toPlayChart(exported, 'GLIITCH');
+    const played = simulateAllPerfect(playable.notes, ruleDifficulty('GLIITCH'), GAME_CONFIG, 120);
+    expect(played).toMatchObject({ cleared: true, missCount: 0 });
+  });
+
+  it('generates slides from repeated sounding chords with accents and detects an interrupted chord', async () => {
+    const sr = 22_050;
+    const samples = makeRepeatedAccentedChords();
+    const options = { sensitivity: 75, manual: { bpm: 120, audio_offset_ms: 0 } };
+    const found = await analyzeAudio(samples, options);
+    const first = found.candidates.find(c => Math.abs(c.time_ms - 2500) < 25)!;
+    const second = found.candidates.find(c => Math.abs(c.time_ms - 3500) < 25)!;
+    expect(first.time_ms + first.sustain_ms_role!).toBeCloseTo(second.time_ms, 0);
+    expect(first.time_ms + first.sustain_ms_continuous!).toBeGreaterThan(second.time_ms + 35);
+    const generated = generateChart(found, { difficulty: 'GLIITCH' });
+    expect(generated.stats.slides).toMatchObject({ slides: 3, checkpoints: 3, mirrored_repeats: 1 });
+    expect(generated.validation).toMatchObject({ error_count: 0, warning_count: 0 });
+    const disconnected = samples.slice();
+    disconnected.fill(0, Math.round(3400 * sr / 1000), Math.round(3500 * sr / 1000));
+    const withSilence = await analyzeAudio(disconnected, options);
+    const interrupted = withSilence.candidates.find(c => Math.abs(c.time_ms - 2500) < 25)!;
+    expect(interrupted.sustain_ms_continuous).toBeUndefined();
+  });
+});

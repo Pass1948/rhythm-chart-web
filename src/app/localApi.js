@@ -4,6 +4,7 @@
 // - 이 파일은 JS 이식 대상이라 타입 검사에서 빠진다. 입출력은 JSDoc 으로 적는다.
 import { analyzeFileWithMode } from '../analysis/modes/api.ts';
 import { cancelAnalysis, normalizeOptions, AnalysisAborted, decodeToMono22k, computeWaveInWorker } from '../analysis/index.ts';
+import { ANALYSIS_VERSION } from '../analysis/types.ts';
 import { gridFitStats } from '../analysis/beats.ts';
 import {
   ChartFormatError, MODE_DESCRIPTIONS, KEEP_SOUND, chartToJson, loadChartData,
@@ -386,7 +387,7 @@ export const api = {
       store.busy.delete(rec.id);
     }
     // Old analyses can still generate notes. An explicit analysis refreshes missing audio evidence.
-    const needsEvidence = rec.audioBlob && rec.analysis && (!rec.analysis.structure ||
+    const needsEvidence = rec.audioBlob && rec.analysis && (rec.analysis.version !== ANALYSIS_VERSION || !rec.analysis.structure ||
       rec.analysis.candidates.some(candidate => candidate.roles === undefined || candidate.sustain_ms_role === undefined));
     if (rec.analysis && !needsEvidence && sameBase(rec.analysis, opt)) {
       if (!sameTiming(rec.analysis, opt.manual)) await store.saveAnalysis(rec.id, retimedAnalysis(rec.analysis, opt.manual));
