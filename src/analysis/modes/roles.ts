@@ -1,6 +1,7 @@
 import { HOP } from '../detect.ts';
 import { ANALYSIS_SR } from '../prepare.ts';
 import type { Candidate, RoleScores } from '../types.ts';
+import { primaryRole } from '../candidateEvidence.ts';
 import { percussionMask } from './hpss.ts';
 import { buildPitchClassTable } from './melody.ts';
 import { DRUMS, VOCAL, hasStereoEnergy } from './modeConfig.ts';
@@ -17,11 +18,6 @@ const FLUX_LAG = 2;
 const EPSILON = 1e-10;
 const MIN_REATTACK_MS = 70;
 type Role = keyof RoleScores;
-
-function primaryRole({ perc, harm, vocal }: RoleScores): Role {
-  if (perc >= harm && perc >= vocal) return 'perc';
-  return harm >= vocal ? 'harm' : 'vocal';
-}
 
 function median3(a: number, b: number, c: number): number {
   return Math.max(Math.min(a, b), Math.min(Math.max(a, b), c));

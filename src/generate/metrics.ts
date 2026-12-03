@@ -1,9 +1,12 @@
 import type { AnalysisResult, Candidate } from '../analysis/types.ts';
+import { candidateSustainMs } from '../analysis/candidateEvidence.ts';
 import { chartKeyMode, fourKeyHand, noteEndTick, RESOLUTION, ticksPerBar } from '../core/schema.ts';
 import type { ChartNote, ChartV2, Difficulty } from '../core/schema.ts';
 import { BpmMap, chartMs } from '../core/timing.ts';
 import { validateIssues } from '../core/validate.ts';
 import { generationDifficultyKey } from './rules.ts';
+import { tapTrills } from './patterns.ts';
+import { ONSET_STRENGTH, ONSET_WINDOW_MS, TIME_EPSILON_MS } from './evidence.ts';
 
 export interface ChartMetricsOptions {
   /** Exact name of the difficulty to measure. Defaults to the first difficulty. */
@@ -19,8 +22,6 @@ type Metric<Value, Details> =
   | { value: null; details: Details | null; reason: MissingReason | 'no_notes' | 'no_matches' |
       'no_pairs' | 'zero_variance' | 'no_holds' | 'no_chords' };
 
-const ONSET_WINDOW_MS = 30;
-const TIME_EPSILON_MS = 1e-9;
 const ENERGY_EPSILON = 1e-12;
 type Head = { note: ChartNote; ms: number };
 
@@ -39,7 +40,7 @@ export function chartMetrics(chart: ChartV2, analysis?: AnalysisResult, opts: Ch
   const editorOffset = chart.song.audio_offset_ms ?? 0;
   const candidates = [...(analysis?.candidates ?? [])].sort((a, b) => a.time_ms - b.time_ms);
   const missing: MissingReason | undefined = !analysis ? 'analysis_missing' : candidates.length ? undefined : 'no_candidates';
-  const threshold = opts.onsetStrengthThreshold ?? 1 / 3;
+  const threshold = opts.onsetStrengthThreshold ?? ONSET_STRENGTH;
   if (!(threshold >= 0 && threshold <= 1)) throw new RangeError('The onset strength threshold must be between 0 and 1.');
   const duration = chart.song.duration_ms || analysis?.info.duration_ms || 0;
   if (!(map.resolution > 0 && Number.isFinite(map.resolution) && Number.isFinite(editorOffset) && Number.isFinite(duration))) {
@@ -246,7 +247,7 @@ function holdSupport(heads: Head[], candidates: Candidate[], map: BpmMap, missin
   if (missing) return { value: null, details: { holdCount: holds.length, supportedNoteIds }, reason: missing };
   for (const { note, ms } of holds) {
     const duration = map.tickToMs(noteEndTick(note)) - map.tickToMs(note.tick);
-    if (nearby(candidates, ms).some(candidate => candidate.duration_ms + TIME_EPSILON_MS >= duration * 0.7)) supportedNoteIds.push(note.id);
+    if (nearby(candidates, ms).some(candidate => candidateSustainMs(candidate) + TIME_EPSILON_MS >= duration * 0.7)) supportedNoteIds.push(note.id);
   }
   const details = { holdCount: holds.length, supportedNoteIds };
   return holds.length ? { value: supportedNoteIds.length / holds.length, details } :
@@ -325,38 +326,6 @@ interface RuleViolation {
   tick?: number;
 }
 
-function trillViolations(notes: ChartNote[], resolution: number) {
-  const violations: RuleViolation[] = [];
-  let run: ChartNote[] = [];
-  const flush = () => {
-    // HARD has a 9-head diagnostic cap. A trill is an equally spaced ABAB run of single taps.
-    if (run.length > 9) violations.push({
-      kind: 'trill', code: 'trill_limit', noteIds: run.map(note => note.id), tick: run[0]!.tick,
-    });
-  };
-
-  for (const [i, note] of notes.entries()) {
-    if (note.type !== 'tap' || typeof note.lane !== 'number' ||
-        notes[i - 1]?.tick === note.tick || notes[i + 1]?.tick === note.tick) {
-      flush();
-      run = [];
-      continue;
-    }
-    const last = run.at(-1);
-    const prior = run.at(-2);
-    const gap = note.tick - (last?.tick ?? -Infinity);
-    const canAlternate = last && last.lane !== note.lane && gap <= resolution / 2;
-    if (canAlternate && (!prior || (prior.lane === note.lane && last.tick - prior.tick === gap))) {
-      run.push(note);
-    } else {
-      flush();
-      run = canAlternate ? [last, note] : [note];
-    }
-  }
-  flush();
-  return violations;
-}
-
 function phraseRestViolations(difficulty: string, notes: ChartNote[], bars: Bar[],
   candidates: Candidate[], map: BpmMap, offset: number) {
   const rest = difficulty === 'NORMAL' ? map.resolution : difficulty === 'HARD' ? map.resolution / 2 : 0;
@@ -406,7 +375,11 @@ function ruleViolations(chart: ChartV2, difficulty: Difficulty, notes: ChartNote
     if (!restPairs.has(key)) violations.push(item);
     restPairs.add(key);
   }
-  if (name === 'HARD') violations.push(...trillViolations(notes, map.resolution));
+  if (name === 'HARD') {
+    for (const run of tapTrills(notes, map.resolution, 10)) {
+      violations.push({ kind: 'trill', code: 'trill_limit', noteIds: run.map(note => note.id), tick: run[0]!.tick });
+    }
+  }
   return { value: violations.length, details: { violations } };
 }
 

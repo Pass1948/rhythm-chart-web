@@ -11,6 +11,7 @@ import { snapCandidates, selectByBarBudget } from './noteTypes.ts';
 import { assignNotes } from './lanes4.ts';
 import { fields } from './ruleFields.ts';
 import { generationDifficultyKey, thumbRules } from './rules.ts';
+import { applyMusicalEvidence } from './evidence.ts';
 import type { CodedDropReasonCount, DropReasonCount, GenerateOptions, GenerateResult, GenerationChangeReason,
   GenerationDropReasons, NpsStats, TypeStats, ValidationSummary } from './types.ts';
 
@@ -120,8 +121,12 @@ export function generateChart(analysis:AnalysisResult, options:GenerateOptions={
     rules: codedCount(), repair_excluded: codedCount(),
     repair: { removed: codedCount(), to_tap: codedCount(), moved: codedCount() },
   };
+  const hasMusicalEvidence = analysis.candidates.some(c => c.roles !== undefined || c.sustain_ms_role !== undefined);
   const [snapped,droppedGrid]=snapCandidates(analysis.candidates,map,offset,duration,step,opt.tolerance,
-    (stage, tick) => recordReason(reasons[stage], tick));
+    (stage, tick) => {
+      if (stage === 'onset_support') recordReason(reasons.rules, tick, stage);
+      else recordReason(reasons[stage], tick);
+    }, hasMusicalEvidence);
   for (const tick of snapped.keys()) {
     const time=pyRound(map.tickToMs(tick)+offset);
     if(time<start || time>end) {
@@ -129,6 +134,10 @@ export function generateChart(analysis:AnalysisResult, options:GenerateOptions={
       recordReason(reasons.outside_range, tick);
     }
   }
+  const snappedCount = snapped.size;
+  const strong = [...snapped.keys()].filter(t => (t - map.entryAt(t).tick) % RESOLUTION === 0);
+  const evidence = hasMusicalEvidence ? applyMusicalEvidence(snapped, map, opt.difficulty,
+    (code, tick) => recordReason(reasons.rules, tick, code)) : undefined;
   let selectedFillTicks: ReadonlySet<number> | undefined;
   const [selected]=selectByBarBudget(snapped,map,opt.nps,opt.rules.nps,0,
     p=>p<0.1 ? 0.75+p*2.5 : 1+Math.max(0,p-0.5)*0.4,true,
@@ -140,7 +149,7 @@ export function generateChart(analysis:AnalysisResult, options:GenerateOptions={
     changeReasons.push(reason);
     recordReason(stage === 'rules' ? reasons.rules : reasons.repair[stage], tick, code);
     if (stage === 'removed') repairExclusions.set(tick, code);
-  }, selectedFillTicks);
+  }, selectedFillTicks, evidence);
   const budgetTicks = new Set(selected.map(c => c.tick));
   for (const tick of snapped.keys()) if (!budgetTicks.has(tick)) {
     changes.push({tick,action:"마디 예산으로 제외"});
@@ -150,7 +159,8 @@ export function generateChart(analysis:AnalysisResult, options:GenerateOptions={
   chart.keyMode=chart.lanes=4;
   chart.song.audio_sha256=analysis.audio_sha256 ?? '';
   chart.timing.bpm_map=map.toList();
-  chart.timing.grid_map=[{tick:0,division:opt.grid_division}];
+  chart.timing.grid_map=hasMusicalEvidence ? map.entries.map(({ tick }) => ({tick,division:opt.grid_division})) :
+    [{tick:0,division:opt.grid_division}];
   chart.difficulties=[{name:opt.difficulty,level:0,notes}];
   const stats=typeStats(notes), kept=new Set(notes.map(n=>n.tick));
   for (const [tick, code] of repairExclusions) {
@@ -159,8 +169,7 @@ export function generateChart(analysis:AnalysisResult, options:GenerateOptions={
   reasons.kept_candidates = kept.size;
   reasons.extra_chord_notes = notes.length - kept.size;
   stats.drop_reasons = reasons;
-  const strong=[...snapped.keys()].filter(t=>(t-map.entryAt(t).tick)%RESOLUTION===0);
-  stats.process={dropped_grid:droppedGrid,drop_ratio:snapped.size ? 1-kept.size/snapped.size : 0,
+  stats.process={dropped_grid:droppedGrid,drop_ratio:snappedCount ? 1-kept.size/snappedCount : 0,
     strong_beat_retention:strong.length ? strong.filter(t=>kept.has(t)).length/strong.length : 1,
     dropped_merged:reasons.merged.count,dropped_range:reasons.outside_range.count,dropped_bar_budget:reasons.bar_budget.count,
     dropped_rules:reasons.rules.count,dropped_repair:reasons.repair_excluded.count};

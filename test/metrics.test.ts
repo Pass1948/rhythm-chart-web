@@ -110,6 +110,12 @@ test('M6 measures holds and slides across BPM changes and accepts exactly 70% du
   expect(chartMetrics(data).m6.reason).toBe('analysis_missing');
 });
 
+test('M6 uses the component estimate when present and the legacy estimate otherwise', () => {
+  const data = chart([makeNote(1, 'hold', 0, 0, 960), makeNote(2, 'hold', 2, 1920, 960)]);
+  const source = analysis([{ ...onset(0, 1, 900), sustain_ms_role: 0 }, onset(1000, 1, 400)]);
+  expect(chartMetrics(data, source).m6.details).toEqual({ holdCount: 2, supportedNoteIds: [2] });
+});
+
 test('M7 averages chord onset midrank percentiles and excludes legacy burst heads', () => {
   const data = chart([
     makeNote(1, 'tap', 0, 0), makeNote(2, 'tap', 2, 0),

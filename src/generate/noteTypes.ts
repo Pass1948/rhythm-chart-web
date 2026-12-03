@@ -5,8 +5,22 @@ import { median } from '../analysis/dsp.ts';
 import type { Candidate } from '../analysis/types.ts';
 import type { SnappedCandidate } from './types.ts';
 import { barStartAt, claimFillRuns, findFillRuns, type ThumbRules } from './rules.ts';
+import { compareCandidatePriority, ONSET_STRENGTH, ONSET_WINDOW_MS, TIME_EPSILON_MS } from './evidence.ts';
 
 type BarBudget = { ranked: SnappedCandidate[]; budget: number };
+
+function snapToTempoGrid(map: BpmMap, localMs: number, localTick: number, step: number): number {
+  const index = map.indexByTick(localTick);
+  const anchor = map.entries[index]!.tick;
+  const rounded = anchor + pyRound((localTick - anchor) / step) * step;
+  const next = map.entries[index + 1]?.tick;
+  if (next === undefined) return rounded;
+
+  // A short final cell ends at the next tempo row, which starts a fresh grid.
+  const last = anchor + (Math.ceil((next - anchor) / step) - 1) * step;
+  const inSegment = Math.min(rounded, last);
+  return Math.abs(map.tickToMs(next) - localMs) < Math.abs(map.tickToMs(inSegment) - localMs) ? next : inSegment;
+}
 
 /** Keep the strong beats already selected by the budget, then spend the remaining slots on whole fills. */
 export function selectFillBundles(bars: ReadonlyMap<number, BarBudget>, map: BpmMap, offset: number,
@@ -45,13 +59,15 @@ export function snapCandidates(
   durationMs: number,
   step: number,
   toleranceMs: number,
-  report?: (stage: 'grid' | 'merged' | 'outside_range', tick: number) => void,
+  report?: (stage: 'grid' | 'merged' | 'outside_range' | 'onset_support', tick: number) => void,
+  requireOnsetSupport = false,
 ): [Map<number, SnappedCandidate>, number] {
   const kept = new Map<number, SnappedCandidate>();
   let dropped = 0;
   for (const c of cands) {
     const localMs = c.time_ms - offsetMs;
-    const tick = pyRound(bpmMap.msToTick(localMs) / step) * step;
+    const localTick = bpmMap.msToTick(localMs);
+    const tick = requireOnsetSupport ? snapToTempoGrid(bpmMap, localMs, localTick, step) : pyRound(localTick / step) * step;
     if (tick < 0) {
       dropped += 1;
       report?.('outside_range', tick);
@@ -63,6 +79,10 @@ export function snapCandidates(
       dropped += 1;
       report?.(err > toleranceMs ? 'grid' : 'outside_range',
         err > toleranceMs ? bpmMap.msToTickInt(localMs) : tick);
+      continue;
+    }
+    if (requireOnsetSupport && (c.strength < ONSET_STRENGTH || err > ONSET_WINDOW_MS + TIME_EPSILON_MS)) {
+      report?.('onset_support', tick);
       continue;
     }
     const prev = kept.get(tick);
@@ -111,7 +131,7 @@ export function selectByBarBudget(
       rel *= ramp(relative ? (b - firstBar) / Math.max(lastBar - firstBar, 1) : b / Math.max(lastBar, 1));
     }
     const budget = Math.trunc(Math.min(maxNps * barSec, Math.max(1, pyRound(npsBase * barSec * rel))));
-    const ranked = [...bars.get(b)!].sort((x, y) => y.strength - x.strength || x.tick - y.tick);
+    const ranked = [...bars.get(b)!].sort(compareCandidatePriority);
     budgets.set(b, { ranked, budget });
   }
   const bundleTicks = patterns ? selectFillBundles(budgets, bpmMap, patterns.offset, patterns.rules) : new Set<number>();

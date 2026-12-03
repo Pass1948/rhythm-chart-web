@@ -24,6 +24,7 @@ import { RunStats, toPlayResult } from '../src/play/playResult.ts';
 import { gameConfigFromSettings } from '../src/play/playSettings.ts';
 import { DEFAULT_APP_SETTINGS } from '../src/storage/settingsStore.ts';
 import { makeSyntheticDrums } from '../tools/lib.ts';
+import { addTone } from './synthModes.ts';
 
 const cfg = GAME_CONFIG;
 
@@ -38,9 +39,13 @@ function burst(timeMs: number, durationMs: number, count: number): ChartNote {
   return { type: 'burst', lane: 'both', timeMs, durationMs, count };
 }
 
-/** 합성 드럼 곡을 분석해 난이도별 채보(편집기 채보 v2)를 만든다. 노트 종류가 골고루 들어가도록 연타 허용 */
+/** 합성 드럼과 지속 화음이 들어 있는 음원으로 난이도별 채보를 만든다. */
 async function makeCharts(): Promise<Array<{ name: string; chart: ChartV2 }>> {
   const synth = makeSyntheticDrums({ bpm: 120, seconds: 60, startMs: 300 });
+  for (const start of [6300, 22300]) {
+    synth.samples.fill(0, Math.round((start - 200) * 22.05), Math.round((start + 2150) * 22.05));
+    for (const frequency of [261.63, 329.63, 392]) addTone(synth.samples, start, frequency, 1.6, 0.16);
+  }
   const analysis: AnalysisResult = { ...(await analyzeAudio(synth.samples, {})), song: '합성곡' };
   const sets = [
     { name: 'NORMAL', options: { difficulty: 'NORMAL' } },

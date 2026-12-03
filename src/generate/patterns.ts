@@ -1,7 +1,78 @@
 import type { ChartNote } from '../core/schema.ts';
+import { primaryRole } from '../analysis/candidateEvidence.ts';
+import type { Candidate } from '../analysis/types.ts';
 import type { BpmMap } from '../core/timing.ts';
 import presets from '../../config/presets.json';
 import { thumbIssues, type ThumbRules } from './rules.ts';
+
+/** Find equally spaced ABAB trills of single taps. Input is sorted by tick. */
+export function tapTrills(notes: readonly ChartNote[], resolution: number, minHeads: number): ChartNote[][] {
+  const trills: ChartNote[][] = [];
+  let run: ChartNote[] = [];
+  for (const [i, note] of notes.entries()) {
+    const last = run.at(-1);
+    const prior = run.at(-2);
+    const gap = note.tick - (last?.tick ?? -Infinity);
+    const singleTap = note.type === 'tap' && typeof note.lane === 'number' &&
+      notes[i - 1]?.tick !== note.tick && notes[i + 1]?.tick !== note.tick;
+    const alternates = singleTap && last && last.lane !== note.lane && gap <= resolution / 2;
+    if (alternates && (!prior || (prior.lane === note.lane && last.tick - prior.tick === gap))) {
+      run.push(note);
+    } else {
+      if (run.length >= minHeads) trills.push(run);
+      run = alternates ? [last, note] : singleTap ? [note] : [];
+    }
+  }
+  if (run.length >= minHeads) trills.push(run);
+  return trills;
+}
+
+/** Rules that depend on sound evidence and therefore apply to generated notes only. */
+export function musicalPatternIssues(
+  notes: readonly ChartNote[], source: ReadonlyMap<number, Candidate>, resolution: number, difficulty: string,
+): { code: string; note_ids: number[] }[] {
+  const sorted = [...notes].sort((a, b) => a.tick - b.tick || a.id - b.id);
+  const issues: { code: string; note_ids: number[] }[] = [];
+  const previousLane = new Map<number, ChartNote>();
+  const roleAt = (tick: number) => {
+    const roles = source.get(tick)?.roles;
+    return roles && primaryRole(roles);
+  };
+  const singleTaps = sorted.filter((note, i) => note.type === 'tap' && typeof note.lane === 'number' &&
+    sorted[i - 1]?.tick !== note.tick && sorted[i + 1]?.tick !== note.tick);
+  for (const [i, note] of singleTaps.entries()) {
+    const lane = Number(note.lane);
+    const role = roleAt(note.tick);
+    const sameLane = previousLane.get(lane);
+    const previousRole = sameLane && roleAt(sameLane.tick);
+    if (sameLane && note.tick - sameLane.tick < resolution && role && previousRole && role !== previousRole) {
+      issues.push({ code: 'mixed_jack', note_ids: [sameLane.id, note.id] });
+    }
+    previousLane.set(lane, note);
+    const a = singleTaps[i - 2];
+    const b = singleTaps[i - 1];
+    if (a && b && note.tick - b.tick === resolution / 4 && b.tick - a.tick === resolution / 4) {
+      const direction = lane - Number(b.lane);
+      const firstRole = roleAt(a.tick);
+      const secondRole = roleAt(b.tick);
+      if (Math.abs(direction) === 1 && Number(b.lane) - Number(a.lane) === direction &&
+          firstRole && secondRole && role && (firstRole !== secondRole || secondRole !== role)) {
+        issues.push({ code: 'mixed_staircase', note_ids: [a.id, b.id, note.id] });
+      }
+    }
+  }
+  if (difficulty === 'HARD' || difficulty === 'GLIITCH') {
+    for (const trill of tapTrills(sorted, resolution, 4)) {
+      const noteIds = trill.map(note => note.id);
+      const roles = trill.map(note => roleAt(note.tick));
+      if (difficulty === 'HARD' && trill.length > 9) issues.push({ code: 'trill_limit', note_ids: noteIds });
+      if (roles.some((role, i) => i >= 2 && role && roles[i - 2] && role !== roles[i - 2])) {
+        issues.push({ code: 'mixed_trill', note_ids: noteIds });
+      }
+    }
+  }
+  return issues;
+}
 
 export function repeatsPattern(previous: readonly ChartNote[], added: readonly ChartNote[]): boolean {
   const { min_notes, max_notes, repetitions } = presets.generation.pattern_repeat;
@@ -26,7 +97,9 @@ export function repeatsPattern(previous: readonly ChartNote[], added: readonly C
 
 /** Try the other hand first, then vary the lanes while retaining the selected onset group. */
 export function placeFillPattern(ticks: readonly number[], prefix: ChartNote[], id: number,
-  map: BpmMap, offset: number, rules: ThumbRules, checkPrefix: readonly ChartNote[] = prefix): ChartNote[] | undefined {
+  map: BpmMap, offset: number, rules: ThumbRules, checkPrefix: readonly ChartNote[] = prefix,
+  accept?: (notes: readonly ChartNote[]) => boolean,
+): ChartNote[] | undefined {
   const last = prefix.at(-1);
   const startHands = last && Number(last.lane) < 2 ? [2, 0] : [0, 2];
   let repeated: ChartNote[] | undefined;
@@ -39,7 +112,8 @@ export function placeFillPattern(ticks: readonly number[], prefix: ChartNote[], 
     }
     for (const lanes of patterns) {
       const proposed = ticks.map((tick, i): ChartNote => ({ id: id + i, tick, lane: lanes[i % lanes.length]!, type: 'tap' }));
-      if (thumbIssues([...checkPrefix, ...proposed], map, offset, rules).length) continue;
+      const arrangement = [...checkPrefix, ...proposed];
+      if (thumbIssues(arrangement, map, offset, rules).length || (accept && !accept(arrangement))) continue;
       if (!repeatsPattern(prefix, proposed)) return proposed;
       repeated ??= proposed;
     }

@@ -230,4 +230,4 @@ exports[`변경 전 162 BPM 기준선 > 마디 경계를 걸친 롱노트 후보
 }
 `;
 
-exports[`변경 전 162 BPM 기준선 > 합성 입력 128개의 기존 노트와 변경 내역 1`] = `"40c56cc44a1f65024d9eb065e590a6fed8995fa9ff39b9f21827b7d90f82deda"`;
+exports[`변경 전 162 BPM 기준선 > 합성 입력 128개의 기존 노트와 변경 내역 1`] = `"6e1f571eee19fa40f0d03fee344925eca5c3ff5a0dcfc27ffc051a24da085dbc"`;

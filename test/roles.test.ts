@@ -127,7 +127,7 @@ it('타격음에 긴 잔향이 있어도 타악 지속시간은 짧다', async (
   expect(hit.sustain_ms_role).toBeLessThanOrEqual(120);
 });
 
-it('새 필드가 있는 분석과 없는 분석 모두 저장되고 같은 채보를 생성한다', async () => {
+it('새 필드가 있는 분석과 없는 분석 모두 저장 후 각 생성 결과를 유지한다', async () => {
   const { samples } = makeDrumMelody({ seconds: 5 });
   const analysis = await analyzeAudio(samples, {});
   const legacy = {
@@ -149,6 +149,6 @@ it('새 필드가 있는 분석과 없는 분석 모두 저장되고 같은 채�
     const saved = (await store.get(song.id, false))?.analysis;
     expect(saved?.candidates).toEqual(result.candidates);
     expect(saved?.version).toBe(legacy.version);
-    expect(generateChart(saved!, { difficulty: 'HARD' }).notes).toEqual(legacyNotes);
+    expect(generateChart(saved!, { difficulty: 'HARD' }).notes).toEqual(generateChart(result, { difficulty: 'HARD' }).notes);
   }
 });

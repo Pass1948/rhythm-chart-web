@@ -19,6 +19,8 @@ export interface NotePlan {
 export interface SnappedCandidate extends Candidate {
   tick: number;
   err_ms: number;
+  /** Section-weighted onset strength. Legacy analyses use the raw strength. */
+  priority?: number;
 }
 
 /** 생성 옵션(GenerateOptions): 사용자가 주는 값. 빠진 항목은 난이도 프리셋·기본값이 채운다. */

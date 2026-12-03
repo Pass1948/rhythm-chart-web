@@ -5,6 +5,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { analyzeAudio } from '../src/analysis/analyze.ts';
 import { AnalysisAborted } from '../src/analysis/dsp.ts';
+import type { AnalysisResult } from '../src/analysis/types.ts';
 import { renderDemoSamples, encodeWav16, DEMO_SAMPLE_RATE } from '../src/storage/demoSong.ts';
 import { SongStore, createMemoryAdapter } from '../src/storage/songStore.ts';
 // @ts-ignore 편집기 쪽 JS(타입 검사 제외 대상)
@@ -149,6 +150,25 @@ describe('로컬 API: 곡 흐름', () => {
     await waitForAnalysis(info.id);
     expect(analyzeCalls).toBe(2);
     expect((await api.analysis(info.id)).timing.bpm).toBe(100);
+  });
+
+  it('같은 설정으로 다시 분석해도 성분 정보가 없는 이전 후보는 갱신한다', async () => {
+    const { id } = await importAndAnalyze();
+    const previous: AnalysisResult = await api.analysis(id);
+    const legacy = {
+      ...previous,
+      candidates: previous.candidates.map(({ time_ms, strength, band, duration_ms }) =>
+        ({ time_ms, strength, band, duration_ms })),
+    };
+    await store.saveAnalysis(id, legacy);
+    expect((await api.generate({ song: id, difficulty: 'NORMAL' })).stats.total).toBeGreaterThan(0);
+    expect(await api.analyze({ song: id, detector: 'hybrid', sensitivity: 60 }))
+      .toEqual({ started: true, finished: false });
+    await waitForAnalysis(id);
+    const updated: AnalysisResult = await api.analysis(id);
+    expect(updated.candidates.length).toBeGreaterThan(0);
+    expect(updated.candidates.every(candidate => candidate.roles && candidate.sustain_ms_role !== undefined)).toBe(true);
+    expect(analyzeCalls).toBe(2);
   });
 
   it('분석 취소: 상태가 canceled 가 되고 결과를 저장하지 않는다', async () => {

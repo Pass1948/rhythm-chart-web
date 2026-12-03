@@ -7,7 +7,7 @@ import { validateIssues } from '../src/core/validate.ts';
 import { generateChart, resolveOptions } from '../src/generate/generate.ts';
 import { assignNotes } from '../src/generate/lanes4.ts';
 import { selectFillBundles } from '../src/generate/noteTypes.ts';
-import { placeFillPattern, repeatsPattern } from '../src/generate/patterns.ts';
+import { musicalPatternIssues, placeFillPattern, repeatsPattern } from '../src/generate/patterns.ts';
 import { claimFillRuns, findFillRuns, thumbIssues, thumbRules } from '../src/generate/rules.ts';
 import * as ruleChecks from '../src/generate/rules.ts';
 import { sanitizeGenOverrides } from '../src/generate/ruleFields.ts';
@@ -63,6 +63,42 @@ const cases: { name: string; options: GenerateOptions; candidates: Candidate[]; 
 ];
 
 const tap = (tick: number, lane: number, id: number): ChartNote => ({ tick, lane, id, type: 'tap' });
+
+it('only accepts a fast staircase or same-lane repeat with a matching sound', () => {
+  const notes = [tap(0, 0, 1), tap(240, 1, 2), tap(480, 2, 3), tap(960, 0, 4), tap(1440, 0, 5)];
+  const percussion = { perc: 1, harm: 0, vocal: 0 };
+  const harmony = { perc: 0, harm: 1, vocal: 0 };
+  const sound = new Map(notes.map((note, i) => [note.tick, {
+    ...candidate(note.tick),
+    roles: i === 1 || i === 4 ? harmony : percussion,
+  }]));
+  expect(musicalPatternIssues(notes, sound, 960, 'GLIITCH').map(issue => issue.code))
+    .toEqual(['mixed_staircase', 'mixed_jack']);
+  sound.get(240)!.roles = percussion;
+  sound.get(1440)!.roles = percussion;
+  expect(musicalPatternIssues(notes, sound, 960, 'GLIITCH')).toEqual([]);
+});
+
+it('caps a HARD trill at nine taps even with consistent audio evidence', () => {
+  const notes = Array.from({ length: 10 }, (_, i) => tap(i * 480, i % 2 ? 2 : 0, i + 1));
+  const sound = new Map(notes.map(note => [note.tick, { ...candidate(note.tick), roles: { perc: 1, harm: 0, vocal: 0 } }]));
+  expect(musicalPatternIssues(notes.slice(0, 9), sound, 960, 'HARD')).toEqual([]);
+  expect(musicalPatternIssues(notes, sound, 960, 'HARD')).toContainEqual({
+    code: 'trill_limit', note_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+  });
+});
+
+it('lets a trill alternate two sounds only when the sounds repeat with the lanes', () => {
+  const notes = [tap(0, 0, 1), tap(480, 2, 2), tap(960, 0, 3), tap(1440, 2, 4)];
+  const percussion = { perc: 1, harm: 0, vocal: 0 };
+  const harmony = { perc: 0, harm: 1, vocal: 0 };
+  const sound = new Map(notes.map(note => [note.tick, {
+    ...candidate(note.tick), roles: note.lane === 0 ? percussion : harmony,
+  }]));
+  expect(musicalPatternIssues(notes, sound, 960, 'HARD')).toEqual([]);
+  sound.get(960)!.roles = harmony;
+  expect(musicalPatternIssues(notes, sound, 960, 'HARD')).toEqual([{ code: 'mixed_trill', note_ids: [1, 2, 3, 4] }]);
+});
 
 describe('2단계 검토 재현', () => {
   it('필인이 있는 긴 채보에서 후보 검사는 주변 노트만 받는다', () => {

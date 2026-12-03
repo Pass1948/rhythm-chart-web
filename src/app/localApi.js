@@ -366,7 +366,7 @@ export const api = {
   },
 
   /**
-   * 분석을 시작한다. 같은 설정의 분석 결과가 이미 있으면 다시 계산하지 않고 {finished:true} 를 돌려준다(박자만 직접 입력으로 고친다).
+   * 분석을 시작한다. 같은 설정의 최신 분석 결과는 재사용하고 직접 입력한 박자만 고친다.
    * 새로 계산해야 하면 {started:true} 를 돌려주고, 진행은 status() 로 읽는다.
    */
   analyze: async (body) => {
@@ -385,7 +385,11 @@ export const api = {
       deps.cancelAnalysis();
       store.busy.delete(rec.id);
     }
-    if (rec.analysis && sameBase(rec.analysis, opt)) {
+    // 오래된 분석으로 생성은 가능하다. 사용자가 다시 분석하면 성분 정보도 채운다.
+    const needsRoles = rec.audioBlob && rec.analysis?.candidates.some(
+      (candidate) => candidate.roles === undefined || candidate.sustain_ms_role === undefined,
+    );
+    if (rec.analysis && !needsRoles && sameBase(rec.analysis, opt)) {
       if (!sameTiming(rec.analysis, opt.manual)) await store.saveAnalysis(rec.id, retimedAnalysis(rec.analysis, opt.manual));
       jobs.delete(rec.id);
       return { started: false, finished: true };
