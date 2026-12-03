@@ -347,7 +347,7 @@ export async function generate() {
     if (!plan.preserveShared) {
       chart.timing = res.chart.timing;
       chart.song.audio_offset_ms = res.chart.song.audio_offset_ms;
-      chart.sections = [];
+      chart.sections = res.chart.sections;
       chart.meta = res.chart.meta;
       applyKeyMode(chart, res.chart.keyMode === 4 ? 4 : 2);
       rebuildTiming();

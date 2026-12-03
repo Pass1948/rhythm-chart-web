@@ -8,6 +8,7 @@ import { musicalPatternIssues, placeFillPattern, repeatsPattern } from './patter
 import { pyRound } from '../core/util.ts';
 import { candidateSustainMs } from '../analysis/candidateEvidence.ts';
 import { compareCandidatePriority, notePromotions, type MusicalEvidence } from './evidence.ts';
+import { reuseRepeatLanes } from './structure.ts';
 
 function contextWindow(notes: readonly ChartNote[], map: BpmMap, firstTick: number, lastTick: number, radius: number,
   maxFillNotes: number) {
@@ -60,11 +61,14 @@ function rankWithEighthGroups(ranked: SnappedCandidate[], chronological: Snapped
 
 export function assignNotes(candidates:SnappedCandidate[], map:BpmMap, offset:number, end:number,
   opt:ReturnType<typeof resolveOptions>, report?: (reason: GenerationChangeReason) => void,
-  selectedFillTicks?: ReadonlySet<number>, evidence?: MusicalEvidence) {
+  selectedFillTicks?: ReadonlySet<number>, evidence?: MusicalEvidence,
+  structure?: { weightAtTick?: (tick: number) => number; repeats: Parameters<typeof reuseRepeatLanes>[1] }) {
   const notes:ChartNote[]=[], changes:{tick:number,action:string}[]=[];
   const uses=[0,0,0,0];
   const r=opt.rules;
   const source = new Map(candidates.map(c => [c.tick, c]));
+  const weightAtTick = structure?.weightAtTick;
+  const weights = weightAtTick ? new Map(candidates.map(c => [c.tick, weightAtTick(c.tick)])) : undefined;
   const musicIssues = (list: readonly ChartNote[]) => musicalPatternIssues(list, source, map.resolution, opt.difficulty);
   const placementIssues = (list: ChartNote[]) => {
     const thumb = thumbIssues(list, map, offset, r);
@@ -178,7 +182,9 @@ export function assignNotes(candidates:SnappedCandidate[], map:BpmMap, offset:nu
     }
     return local;
   };
-  for(const c of ranks) {
+  const chordOrder = weights ? [...ranks].sort((a, b) =>
+    (b.priority ?? b.strength) * weights.get(b.tick)! - (a.priority ?? a.strength) * weights.get(a.tick)!) : ranks;
+  for(const c of chordOrder) {
     if(chords+1>byTick.size*opt.chord/100) break;
     const n=byTick.get(c.tick);
     if(!n || fillTicks.has(n.tick)) continue;
@@ -195,9 +201,10 @@ export function assignNotes(candidates:SnappedCandidate[], map:BpmMap, offset:nu
   }
   notes.sort((a,b)=>a.tick-b.tick || a.id-b.id);
   let holds=0;
+  const sustainPriority = (c: SnappedCandidate) => candidateSustainMs(c) * (weights?.get(c.tick) ?? 1);
   const holdOrder = [...notes].sort((a,b) => {
     const x = source.get(a.tick)!, y = source.get(b.tick)!;
-    return candidateSustainMs(y) - candidateSustainMs(x) || y.strength-x.strength || a.tick-b.tick || a.id-b.id;
+    return sustainPriority(y) - sustainPriority(x) || y.strength-x.strength || a.tick-b.tick || a.id-b.id;
   });
   for(const n of holdOrder) {
     if(holds+1>notes.length*opt.ratios.hold/100) break;
@@ -262,5 +269,8 @@ export function assignNotes(candidates:SnappedCandidate[], map:BpmMap, offset:nu
     changes.push({tick:n.tick,action});
   }
   if (placementIssues(notes).length) throw new Error('생성 결과 규칙 검사 실패');
-  return {notes:notes.sort((a,b)=>a.tick-b.tick || Number(a.lane)-Number(b.lane)),changes};
+  const repeatLanes = structure
+    ? reuseRepeatLanes(notes, structure.repeats, opt.difficulty, proposed => !placementIssues(proposed).length)
+    : { reused: 0, mirrored: 0, targetOnlyMirrors: 0 };
+  return {notes:notes.sort((a,b)=>a.tick-b.tick || Number(a.lane)-Number(b.lane)),changes,repeatLanes};
 }

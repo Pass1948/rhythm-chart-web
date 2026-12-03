@@ -141,6 +141,14 @@ export interface TypeStats {
   nps?: NpsStats;
   process?: Record<string, number>;
   drop_reasons?: GenerationDropReasons;
+  structure?: {
+    sections: number;
+    repeat_candidates: number;
+    rhythms_reused: number;
+    lane_patterns_reused: number;
+    mirrored_repeats: number;
+    target_only_mirrors: number;
+  };
   design_mode?: string;
   rule_problems?: number;
 }

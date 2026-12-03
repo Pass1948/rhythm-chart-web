@@ -101,7 +101,8 @@ export function selectByBarBudget(
   minGapMs: number,
   ramp: ((pos: number) => number) | null = null,
   relative = false,
-  patterns?: { rules: ThumbRules; offset: number; onFillSelection?: (ticks: ReadonlySet<number>) => void },
+  patterns?: { rules: ThumbRules; offset: number; onFillSelection?: (ticks: ReadonlySet<number>) => void;
+    sectionWeightAtMs?: (audioMs: number) => number },
 ): [SnappedCandidate[], { budget: number; gap: number }] {
   const bars = new Map<number, SnappedCandidate[]>();
   for (const [tick, c] of snapped) {
@@ -126,6 +127,10 @@ export function selectByBarBudget(
     const end = Math.min(b + ticksPerBar(meter.beats_per_bar,meter.beat_unit), bpmMap.entries[index+1]?.tick ?? Infinity);
     const barSec = (bpmMap.tickToMs(end) - bpmMap.tickToMs(b)) / 1000;
     let rel = Math.min(1.6, Math.max(0.4, sums.get(b)! / medianSum));
+    if (patterns?.sectionWeightAtMs) {
+      const center = (bpmMap.tickToMs(b) + bpmMap.tickToMs(end)) / 2 + patterns.offset;
+      rel *= patterns.sectionWeightAtMs(center);
+    }
     if (ramp !== null) {
       // 레퍼런스 모드: 곡 위치에 따른 가중 (도입부 낮게, 후반 높게)
       rel *= ramp(relative ? (b - firstBar) / Math.max(lastBar - firstBar, 1) : b / Math.max(lastBar, 1));

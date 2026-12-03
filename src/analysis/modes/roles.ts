@@ -28,6 +28,7 @@ export function collectRoles(sampleCount: number, stereo?: StereoInput, reuseVoc
   visit: (frame: number, mag: Float32Array) => void;
   visitCenter: (frame: number, spectrum: CenterFrame) => void;
   annotate: (candidates: Candidate[], tempoCandidates: Candidate[]) => void;
+  chroma: { values: Float32Array; frameMs: number };
 } {
   const frames = 1 + Math.floor(sampleCount / (STRIDE * HOP));
   const width = 2 * RADIUS + 1;
@@ -243,6 +244,7 @@ export function collectRoles(sampleCount: number, stereo?: StereoInput, reuseVoc
   return {
     visit,
     visitCenter,
+    chroma: { values: chroma, frameMs: FRAME_MS },
     annotate(candidates, tempoCandidates) {
       const times = [...new Set([...candidates, ...tempoCandidates].map((c) => c.time_ms))].sort((a, b) => a - b);
       const scores = new Map<number, RoleScores>();

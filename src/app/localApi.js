@@ -385,11 +385,10 @@ export const api = {
       deps.cancelAnalysis();
       store.busy.delete(rec.id);
     }
-    // 오래된 분석으로 생성은 가능하다. 사용자가 다시 분석하면 성분 정보도 채운다.
-    const needsRoles = rec.audioBlob && rec.analysis?.candidates.some(
-      (candidate) => candidate.roles === undefined || candidate.sustain_ms_role === undefined,
-    );
-    if (rec.analysis && !needsRoles && sameBase(rec.analysis, opt)) {
+    // Old analyses can still generate notes. An explicit analysis refreshes missing audio evidence.
+    const needsEvidence = rec.audioBlob && rec.analysis && (!rec.analysis.structure ||
+      rec.analysis.candidates.some(candidate => candidate.roles === undefined || candidate.sustain_ms_role === undefined));
+    if (rec.analysis && !needsEvidence && sameBase(rec.analysis, opt)) {
       if (!sameTiming(rec.analysis, opt.manual)) await store.saveAnalysis(rec.id, retimedAnalysis(rec.analysis, opt.manual));
       jobs.delete(rec.id);
       return { started: false, finished: true };

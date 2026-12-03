@@ -12,6 +12,7 @@ import { assignNotes } from './lanes4.ts';
 import { fields } from './ruleFields.ts';
 import { generationDifficultyKey, thumbRules } from './rules.ts';
 import { applyMusicalEvidence } from './evidence.ts';
+import { projectStructure, reuseRhythms } from './structure.ts';
 import type { CodedDropReasonCount, DropReasonCount, GenerateOptions, GenerateResult, GenerationChangeReason,
   GenerationDropReasons, NpsStats, TypeStats, ValidationSummary } from './types.ts';
 
@@ -138,24 +139,33 @@ export function generateChart(analysis:AnalysisResult, options:GenerateOptions={
   const strong = [...snapped.keys()].filter(t => (t - map.entryAt(t).tick) % RESOLUTION === 0);
   const evidence = hasMusicalEvidence ? applyMusicalEvidence(snapped, map, opt.difficulty,
     (code, tick) => recordReason(reasons.rules, tick, code)) : undefined;
+  const structure = analysis.structure ? projectStructure(analysis.structure, map, offset) : undefined;
   let selectedFillTicks: ReadonlySet<number> | undefined;
-  const [selected]=selectByBarBudget(snapped,map,opt.nps,opt.rules.nps,0,
+  const [budgeted]=selectByBarBudget(snapped,map,opt.nps,opt.rules.nps,0,
     p=>p<0.1 ? 0.75+p*2.5 : 1+Math.max(0,p-0.5)*0.4,true,
-    { rules: opt.rules, offset, onFillSelection: ticks => { selectedFillTicks = ticks; } });
+    { rules: opt.rules, offset, onFillSelection: ticks => { selectedFillTicks = ticks; },
+      sectionWeightAtMs: structure?.energyAtMs });
+  const repeatRhythms = structure ? reuseRhythms(budgeted, snapped, map, structure.repeats,
+    map.msToTick(start - offset - 0.5), map.msToTick(end - offset + 0.5)) : undefined;
+  const selected = repeatRhythms?.candidates ?? budgeted;
   const changeReasons: GenerationChangeReason[] = [];
   const repairExclusions = new Map<number, string>();
-  const {notes,changes}=assignNotes(selected,map,offset,end,opt, reason => {
+  const {notes,changes,repeatLanes}=assignNotes(selected,map,offset,end,opt, reason => {
     const { stage, tick, code } = reason;
     changeReasons.push(reason);
     recordReason(stage === 'rules' ? reasons.rules : reasons.repair[stage], tick, code);
     if (stage === 'removed') repairExclusions.set(tick, code);
-  }, selectedFillTicks, evidence);
+  }, selectedFillTicks, evidence, structure && repeatRhythms && {
+    weightAtTick: structure.sections.length > 1 ? tick => structure.energyAtMs(map.tickToMs(tick) + offset) : undefined,
+    repeats: repeatRhythms.reused,
+  });
   const budgetTicks = new Set(selected.map(c => c.tick));
   for (const tick of snapped.keys()) if (!budgetTicks.has(tick)) {
     changes.push({tick,action:"마디 예산으로 제외"});
     recordReason(reasons.bar_budget, tick);
   }
   const chart=newChart(analysis.song,'','',Math.round(duration),offset);
+  if (structure) chart.sections = structure.markers;
   chart.keyMode=chart.lanes=4;
   chart.song.audio_sha256=analysis.audio_sha256 ?? '';
   chart.timing.bpm_map=map.toList();
@@ -169,6 +179,14 @@ export function generateChart(analysis:AnalysisResult, options:GenerateOptions={
   reasons.kept_candidates = kept.size;
   reasons.extra_chord_notes = notes.length - kept.size;
   stats.drop_reasons = reasons;
+  if (structure && repeatRhythms) {
+    stats.structure = {
+      sections: structure.sections.length, repeat_candidates: structure.repeats.length,
+      rhythms_reused: repeatRhythms.reused.length, lane_patterns_reused: repeatLanes.reused,
+      mirrored_repeats: repeatLanes.mirrored,
+      target_only_mirrors: repeatLanes.targetOnlyMirrors,
+    };
+  }
   stats.process={dropped_grid:droppedGrid,drop_ratio:snappedCount ? 1-kept.size/snappedCount : 0,
     strong_beat_retention:strong.length ? strong.filter(t=>kept.has(t)).length/strong.length : 1,
     dropped_merged:reasons.merged.count,dropped_range:reasons.outside_range.count,dropped_bar_budget:reasons.bar_budget.count,

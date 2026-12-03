@@ -97,6 +97,19 @@ export interface AudioInfo {
   lead_silence_ms: number;
 }
 
+/** Structure times use the decoded audio timeline, including when the chart is retimed. */
+export interface AnalysisStructure {
+  sections: { start_ms: number; end_ms: number; energy: number }[];
+  repeats: {
+    start_ms: number;
+    end_ms: number;
+    source_start_ms: number;
+    source_end_ms: number;
+    similarity: number;
+    occurrence: number;
+  }[];
+}
+
 /** 분석 결과(AnalysisResult). 원본 analysis.json 과 같은 모양 + waveform. */
 export interface AnalysisResult {
   version: string;
@@ -120,6 +133,8 @@ export interface AnalysisResult {
   warnings: string[];
   grid_fit: GridFit;
   waveform: WaveformSummary;
+  /** Optional for analyses saved before structure detection was introduced. */
+  structure?: AnalysisStructure;
   /** [04e] 음원 파형(20ms마다 전체·저음·중음·고음 크기). 분석 직후에만 들어 있고, 저장소가 따로 보관한 뒤 분석 기록에서는 뺀다 */
   wave?: WaveMap;
 }

@@ -10,6 +10,7 @@ import { collectRoles } from './modes/roles.ts';
 import type { ModeAnalyzeOptions } from './modes/vocal.ts';
 import { throwIfAborted } from './dsp.ts';
 import { ANALYSIS_SR, waveformSummary } from './prepare.ts';
+import { detectStructure, measureStructureBeats } from './structure.ts';
 import { ANALYSIS_VERSION, AnalysisError, BASE_DETECTORS, DEFAULT_ANALYZE_OPTIONS } from './types.ts';
 import type { AnalysisResult, AnalyzeOptions, Candidate, ProgressFn } from './types.ts';
 import { computeWave } from './wave.ts';
@@ -55,7 +56,11 @@ export async function analyzeAudio(
   };
   const opt = normalizeOptions(options);
   const modeFn = getMode(opt.detector);
-  const report: ProgressFn = onProgress ?? (() => undefined);
+  let lastProgress = 0;
+  const report: ProgressFn = (progress, label) => {
+    lastProgress = Math.max(lastProgress, progress);
+    onProgress?.(lastProgress, label);
+  };
   throwIfAborted(signal);
 
   report(0.02, '소리 준비하는 중');
@@ -140,6 +145,11 @@ export async function analyzeAudio(
   if (leadMs > 1000) warnings.push(`곡 앞부분에 ${(leadMs / 1000).toFixed(1)}초의 무음이 있습니다.`);
   if (cands.length < 10) warnings.push('소리가 시작되는 지점이 거의 없습니다. 지점 민감도를 올려 보세요.');
   roles?.annotate(cands, tempoCands);
+  report(0.99, '곡의 구간과 반복을 찾는 중');
+  throwIfAborted(signal);
+  const structure = detectStructure(
+    measureStructureBeats(beats.beats_ms, durationMs, feats.envDb, tempoCands, roles?.chroma), durationMs, signal,
+  );
   report(1, '분석이 끝났습니다.');
   return {
     version: ANALYSIS_VERSION,
@@ -162,6 +172,7 @@ export async function analyzeAudio(
     warnings,
     grid_fit: gridFit,
     waveform,
+    structure,
     wave,
   };
 }
