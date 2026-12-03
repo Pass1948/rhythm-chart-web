@@ -3,7 +3,9 @@ import { RESOLUTION } from '../core/schema.ts';
 import type { BpmMap } from '../core/timing.ts';
 import type { GenerationChangeReason, RepairAction, SnappedCandidate } from './types.ts';
 import type { resolveOptions } from './generate.ts';
-import { thumbIssues } from './rules.ts';
+import { claimFillRuns, findFillRuns, isEighthAlternateInterval, thumbIssues } from './rules.ts';
+import { placeFillPattern, repeatsPattern } from './patterns.ts';
+import { pyRound } from '../core/util.ts';
 
 export function assignNotes(candidates:SnappedCandidate[], map:BpmMap, offset:number, end:number,
   opt:ReturnType<typeof resolveOptions>, report?: (reason: GenerationChangeReason) => void) {
@@ -15,14 +17,46 @@ export function assignNotes(candidates:SnappedCandidate[], map:BpmMap, offset:nu
     const beat=(t:number)=>Number((t-map.entryAt(t).tick)%RESOLUTION===0);
     return beat(b.tick)-beat(a.tick) || b.strength-a.strength || a.tick-b.tick;
   });
+  const chronological = [...candidates].sort((a,b) => a.tick - b.tick);
+  const fillRuns = r.fill ? claimFillRuns(findFillRuns(chronological, map, offset, r), map, r.fill) : [];
+  const byFillStart = new Map(fillRuns.map(run => [run[0]!.tick, run]));
+  const time = (tick: number) => pyRound(map.tickToMs(tick) + offset);
+  const patterned = fillRuns.length > 0 || (r.eighthAlternateGap !== undefined && chronological.some((c,i) => {
+    const prev = chronological[i - 1];
+    return prev && isEighthAlternateInterval(prev.tick, c.tick, time(c.tick) - time(prev.tick), map, r);
+  }));
+  const fillTicks = new Set<number>();
+  const placedFills: number[] = [];
   let id=1;
-  for (const c of ranks) {
+  for (const c of patterned ? chronological : ranks) {
+    if (fillTicks.has(c.tick)) continue;
+    const fill = byFillStart.get(c.tick);
+    if (fill) {
+      const assigned = placeFillPattern(fill.map(n => n.tick), notes, id, map, offset, r);
+      if (assigned) {
+        for (const n of assigned) {
+          uses[Number(n.lane)]!++;
+          fillTicks.add(n.tick);
+          notes.push(n);
+        }
+        placedFills.push(c.tick);
+        id += assigned.length;
+        continue;
+      }
+    }
+    const prev = patterned ? notes.at(-1) : undefined;
+    const preferOtherHand = prev && (r.fill || isEighthAlternateInterval(prev.tick, c.tick, time(c.tick) - time(prev.tick), map, r));
     const lanes=[0,1,2,3].sort((a,b)=>{
       const handCount=(l:number)=>l<2 ? uses[0]!+uses[1]! : uses[2]!+uses[3]!;
-      return handCount(a)-handCount(b) || uses[a]!-uses[b]! || a-b;
+      const sameHand = (lane: number) => Number((lane < 2) === (Number(prev?.lane) < 2));
+      return (preferOtherHand ? sameHand(a)-sameHand(b) : 0) || handCount(a)-handCount(b) || uses[a]!-uses[b]! || a-b;
     });
-    const nearby=notes.filter(n=>Math.abs(map.tickToMs(c.tick)-map.tickToMs(n.tick))<=Math.max(3000,r.run*150+300,r.handGap,r.laneGap));
+    const nearby=patterned ? notes : notes.filter(n=>Math.abs(map.tickToMs(c.tick)-map.tickToMs(n.tick))<=Math.max(3000,r.run*150+300,r.handGap,r.laneGap));
     const n:ChartNote={id,tick:c.tick,lane:0,type:'tap'};
+    if (patterned) {
+      lanes.sort((a,b) => Number(repeatsPattern(notes, [{ ...n, lane: a }])) -
+        Number(repeatsPattern(notes, [{ ...n, lane: b }])));
+    }
     const failedCodes: string[][] = [];
     if (!lanes.some(lane => {
       n.lane = lane;
@@ -50,11 +84,11 @@ export function assignNotes(candidates:SnappedCandidate[], map:BpmMap, offset:nu
   let chords=0;
   const localRules={...r,chord:100,hold:100};
   const radius=Math.max(1000,r.maxHold+r.release,300+150*r.run,r.globalGap,r.laneGap,r.handGap,r.chordGap,r.inner);
-  const context=(n:ChartNote)=>notes.filter(x=>Math.abs(map.tickToMs(x.tick)-map.tickToMs(n.tick))<=radius);
+  const context=(n:ChartNote)=>patterned ? notes : notes.filter(x=>Math.abs(map.tickToMs(x.tick)-map.tickToMs(n.tick))<=radius);
   for(const c of ranks) {
     if(chords+1>byTick.size*opt.chord/100) break;
     const n=byTick.get(c.tick);
-    if(!n) continue;
+    if(!n || fillTicks.has(n.tick)) continue;
     const other={...n,id};
     const lanes=Number(n.lane)<2 ? [2,3]:[0,1];
     const local=context(n);
@@ -71,9 +105,12 @@ export function assignNotes(candidates:SnappedCandidate[], map:BpmMap, offset:nu
   });
   for(const n of holdOrder) {
     if(holds+1>notes.length*opt.ratios.hold/100) break;
+    if(fillTicks.has(n.tick)) continue;
     const ms=map.tickToMs(n.tick);
     const next=notes.find(x=>x.tick>n.tick && Number(x.lane)<2===(Number(n.lane)<2));
-    const limit=Math.min(end-offset,ms+r.maxHold,next ? map.tickToMs(next.tick)-r.release : Infinity);
+    const nextFill = placedFills.find(tick => tick > n.tick);
+    const fillRest = nextFill === undefined ? Infinity : map.tickToMs(nextFill - map.resolution * r.fill!.restBeats);
+    const limit=Math.min(end-offset,ms+r.maxHold,fillRest,next ? map.tickToMs(next.tick)-r.release : Infinity);
     const step=RESOLUTION/2;
     const max=Math.floor((map.msToTick(limit)-n.tick)/step)*step;
     const local=context(n);

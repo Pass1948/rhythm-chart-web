@@ -10,21 +10,33 @@ import { AnalysisError } from '../analysis/types.ts';
 import { snapCandidates, selectByBarBudget } from './noteTypes.ts';
 import { assignNotes } from './lanes4.ts';
 import { fields } from './ruleFields.ts';
-import { thumbRules } from './rules.ts';
+import { generationDifficultyKey, thumbRules } from './rules.ts';
 import type { CodedDropReasonCount, DropReasonCount, GenerateOptions, GenerateResult, GenerationChangeReason,
   GenerationDropReasons, NpsStats, TypeStats, ValidationSummary } from './types.ts';
 
 export function resolveOptions(options:GenerateOptions={}, presets:Presets=loadPresets()) {
-  const difficulty = (options.difficulty ?? 'NORMAL').toUpperCase().replace(/^GLITCH$/, 'GLIITCH');
+  const difficulty = generationDifficultyKey(options.difficulty ?? 'NORMAL');
   const cfg=presets.difficulties[difficulty];
   if (!cfg) throw new AnalysisError('알 수 없는 난이도입니다.');
   const rules={...thumbRules(difficulty)};
-  for (const [key,value] of Object.entries(options.rule_overrides ?? {})) {
+  const overrides = options.rule_overrides ?? {};
+  for (const [key,value] of Object.entries(overrides)) {
     const field = fields.find(f => f.key === key);
     if (!field || !Number.isFinite(value) || value < 0 || value > field.max || !Number.isInteger(value / field.step)) {
       throw new AnalysisError('고급 규칙 값을 확인하세요: '+key);
     }
     rules[field.key] = value;
+  }
+  if (overrides.globalGap !== undefined) delete rules.eighthAlternateGap;
+  if (rules.fill) {
+    const { globalGap, handGap, laneGap, window } = overrides;
+    rules.fill = {
+      ...rules.fill,
+      globalGap: globalGap ?? rules.fill.globalGap,
+      handGap: handGap ?? rules.fill.handGap,
+      laneGap: laneGap ?? rules.fill.laneGap,
+      window: window ?? rules.fill.window,
+    };
   }
   const tolerance: number=presets.generation.grid_tolerance_presets[options.grid_tolerance ?? 'strict'];
   if (!tolerance) throw new AnalysisError('박자 맞춤 값을 확인하세요.');
@@ -118,7 +130,7 @@ export function generateChart(analysis:AnalysisResult, options:GenerateOptions={
     }
   }
   const [selected]=selectByBarBudget(snapped,map,opt.nps,opt.rules.nps,0,
-    p=>p<0.1 ? 0.75+p*2.5 : 1+Math.max(0,p-0.5)*0.4,true);
+    p=>p<0.1 ? 0.75+p*2.5 : 1+Math.max(0,p-0.5)*0.4,true,{ rules: opt.rules, offset });
   const changeReasons: GenerationChangeReason[] = [];
   const repairExclusions = new Map<number, string>();
   const {notes,changes}=assignNotes(selected,map,offset,end,opt, reason => {

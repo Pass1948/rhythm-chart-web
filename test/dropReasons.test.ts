@@ -3,9 +3,12 @@ import { describe, expect, it } from 'vitest';
 import type { AnalysisResult, Candidate } from '../src/analysis/types.ts';
 import type { ChartNote } from '../src/core/schema.ts';
 import { BpmMap } from '../src/core/timing.ts';
+import { validateIssues } from '../src/core/validate.ts';
 import { generateChart, resolveOptions } from '../src/generate/generate.ts';
 import { assignNotes } from '../src/generate/lanes4.ts';
-import { thumbIssues, thumbRules } from '../src/generate/rules.ts';
+import { selectFillBundles } from '../src/generate/noteTypes.ts';
+import { placeFillPattern, repeatsPattern } from '../src/generate/patterns.ts';
+import { claimFillRuns, findFillRuns, thumbIssues, thumbRules } from '../src/generate/rules.ts';
 import type { GenerateOptions, GenerateResult, GenerationChangeReason } from '../src/generate/types.ts';
 
 const bpm = 162;
@@ -37,11 +40,11 @@ const cases: { name: string; options: GenerateOptions; candidates: Candidate[]; 
   chords: number; codes: Record<string, number> }[] = [
   {
     name: 'NORMAL 8분 교대', options: { difficulty: 'NORMAL', density_scale: 1.5 },
-    candidates: normal.map(tick => candidate(tick)), kept: 2, merged: 0, chords: 0, codes: { R3: 2 },
+    candidates: normal.map(tick => candidate(tick)), kept: 4, merged: 0, chords: 0, codes: {},
   },
   {
     name: 'HARD 16분 필인 0→2→1→3', options: { difficulty: 'HARD' },
-    candidates: fill.map(tick => candidate(tick)), kept: 2, merged: 0, chords: 0, codes: { R3: 2 },
+    candidates: fill.map(tick => candidate(tick)), kept: 4, merged: 0, chords: 0, codes: {},
   },
   {
     name: 'GLIITCH 16분 점프스트림', options: { difficulty: 'GLIITCH' }, kept: 11, merged: 1, chords: 1, codes: {}, candidates: [
@@ -59,8 +62,8 @@ const cases: { name: string; options: GenerateOptions; candidates: Candidate[]; 
 
 const tap = (tick: number, lane: number, id: number): ChartNote => ({ tick, lane, id, type: 'tap' });
 const patternCases = [
-  { name: 'NORMAL 8분 교대', difficulty: 'NORMAL', notes: normal.map((tick, i) => tap(tick, [0, 2, 1, 3][i]!, i + 1)), codes: ['R3'] },
-  { name: 'HARD 16분 필인', difficulty: 'HARD', notes: fill.map((tick, i) => tap(tick, [0, 2, 1, 3][i]!, i + 1)), codes: ['R1', 'R3', 'R5'] },
+  { name: 'NORMAL 8분 교대', difficulty: 'NORMAL', notes: normal.map((tick, i) => tap(tick, [0, 2, 1, 3][i]!, i + 1)), codes: [] },
+  { name: 'HARD 16분 필인', difficulty: 'HARD', notes: fill.map((tick, i) => tap(tick, [0, 2, 1, 3][i]!, i + 1)), codes: [] },
   { name: 'GLIITCH 16분 점프스트림', difficulty: 'GLIITCH', notes: [
     tap(7680, 0, 1), tap(7920, 1, 2), tap(7920, 2, 3), tap(8160, 3, 4), tap(8400, 0, 5),
   ], codes: ['R1', 'R5', 'R6', 'R7'] },
@@ -91,18 +94,28 @@ describe('변경 전 162 BPM 기준선', () => {
       const result = generateChart(analyze(candidates), options);
       expect({ notes: result.notes, changes: result.options_used.changes }).toMatchSnapshot();
       verifyAccounting(result, candidates.length);
+      expect(result.validation).toMatchObject({ error_count: 0, warning_count: 0 });
       expect(result.stats.drop_reasons).toMatchObject({
         kept_candidates: kept, extra_chord_notes: chords, merged: { count: merged }, rules: { by_code: codes },
       });
     });
   }
 
-  it.each(patternCases)('$name 지정 입력열의 원래 규칙', ({ notes, difficulty, codes }) => {
-    expect([...new Set(thumbIssues(notes, map, 0, thumbRules(difficulty)).map(issue => issue.code))].sort()).toEqual(codes);
+  it.each(patternCases)('$name 입력열을 공용 규칙과 편집기가 같은 코드로 판정한다', ({ notes, difficulty, codes }) => {
+    const { chart } = generateChart(analyze([]), { difficulty });
+    chart.difficulties[0]!.notes = notes;
+    const shared = thumbIssues(notes, map, 0, resolveOptions({ difficulty }).rules);
+    const editor = validateIssues(chart);
+    expect([...new Set(shared.map(issue => issue.code))].sort()).toEqual(codes);
+    expect(editor.map(({ code, level, note_ids }) => ({ code, level, note_ids })))
+      .toEqual(shared.map(({ code, level, note_ids }) => ({ code, level, note_ids })));
   });
 
   it('합성 입력 128개의 기존 노트와 변경 내역', () => {
     const outputs: string[] = [];
+    const preserved: string[] = [];
+    // 1단계 출력과 실제로 달라진 NORMAL 교대 14개, GLIITCH 필인 1개.
+    const changed = new Set([25,31,33,37,41,49,53,57,81,85,89,101,105,109,121]);
     let seed = 947;
     const random = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296;
     for (let i = 0; i < 128; i++) {
@@ -112,10 +125,131 @@ describe('변경 전 162 BPM 기준선', () => {
         audio_offset_ms: i % 2 ? -173 : 251,
         bpm_map: [{ ...meter, beats_per_bar: 3 }, { tick: 11520, bpm: 180, beats_per_bar: 6, beat_unit: 8 }],
       });
-      outputs.push(JSON.stringify([result.notes, result.options_used.changes]));
+      const output = JSON.stringify([result.notes, result.options_used.changes]);
+      outputs.push(output);
+      if (!changed.has(i)) preserved.push(output);
+      else if (i === 31) expect(result.notes.slice(0, 3).map(n => n.tick)).toEqual([6240,6480,6720]);
+      else {
+        expect(result.difficulty.name).toBe('NORMAL');
+        expect(result.notes.some((n, index, notes) => {
+          const prev = notes[index - 1];
+          return prev && n.tick - prev.tick === 480 && (Number(n.lane) < 2) !== (Number(prev.lane) < 2);
+        })).toBe(true);
+      }
       verifyAccounting(result, candidates.length);
+      expect(result.validation.error_count).toBe(0);
     }
+    // 1단계 실행에서 따로 기록한 113개. EASY 32개도 모두 포함한다.
+    expect(createHash('sha256').update(preserved.join('')).digest('hex'))
+      .toBe('c93a25f2c447e4a21dbee8e2f1f0410026437adea3dbe20b5a042475bb16b011');
     expect(createHash('sha256').update(outputs.join('')).digest('hex')).toMatchSnapshot();
+  });
+});
+
+describe('난이도별 입력 허용', () => {
+  it('NORMAL 8분 교대 네 타를 유지하고 검사 경고가 없다', () => {
+    const result = generateChart(analyze(normal.map(tick => candidate(tick))),
+      { difficulty: 'NORMAL', density_scale: 1.5 });
+    expect(result.notes.map(n => n.tick)).toEqual(normal);
+    expect(result.validation).toMatchObject({ error_count: 0, warning_count: 0 });
+  });
+
+  it('HARD 16분 필인을 마디 경계에서도 묶어 유지한다', () => {
+    const ticks = [11040, 11280, 11520, 11760];
+    const result = generateChart(analyze(ticks.map(tick => candidate(tick))), { difficulty: 'HARD' });
+    expect(result.notes.map(n => n.tick)).toEqual(ticks);
+    expect(result.validation).toMatchObject({ error_count: 0, warning_count: 0 });
+  });
+
+  it('HARD 필인 앞뒤의 한 박 쉼과 양손 교대를 검사한다', () => {
+    const notes = fill.map((tick, i) => tap(tick, [0, 2, 1, 3][i]!, i + 1));
+    const issues = (list: ChartNote[]) => thumbIssues(list, map, 0, thumbRules('HARD')).map(i => i.code);
+    expect(issues(notes)).toEqual([]);
+    expect(issues([tap(fill[0]! - 960, 3, 5), ...notes, tap(fill[3]! + 960, 0, 6)])).toEqual([]);
+    expect(issues([...notes, tap(fill[0]! - 720, 3, 5)])).toContain('R3');
+    expect(issues([...notes, tap(fill[3]! + 720, 0, 6)])).toContain('R3');
+    expect(issues(notes.map((n, i) => i === 1 ? { ...n, lane: 1 } : n))).toContain('R3');
+    expect(issues([...notes, tap(fill[2]!, 2, 5)])).toContain('R3');
+    expect(issues(notes.map((n, i) => i === 2 ? { ...n, type: 'hold', length_tick: 1920 } : n))).toContain('R3');
+  });
+
+  it('GLITCH와 GLIITCH에 16분 계단과 짧은 두 레인 트릴을 허용한다', () => {
+    for (const lanes of [[0, 1, 2, 3], [0, 2, 0, 2]]) {
+      const notes = fill.map((tick, i) => tap(tick, lanes[i]!, i + 1));
+      for (const difficulty of ['GLITCH', 'GLIITCH']) {
+        expect(thumbIssues(notes, map, 0, thumbRules(difficulty))).toEqual([]);
+      }
+    }
+  });
+
+  it('GLIITCH 8타를 유지하고 9타 트릴과 300ms당 다섯 누름을 기존 상한으로 검사한다', () => {
+    const ticks = Array.from({ length: 9 }, (_, i) => 7680 + i * 240);
+    const result = generateChart(analyze(ticks.slice(0, 8).map(tick => candidate(tick))), { difficulty: 'GLITCH' });
+    expect(result.difficulty.name).toBe('GLIITCH');
+    expect(result.notes.map(n => n.tick)).toEqual(ticks.slice(0, 8));
+    expect(result.validation).toMatchObject({ error_count: 0, warning_count: 0 });
+    const r = thumbRules('GLIITCH');
+    const trill = ticks.map((tick, i) => tap(tick, i % 2 * 2, i + 1));
+    expect(thumbIssues(trill.slice(0, 8), map, 0, r)).toEqual([]);
+    expect(thumbIssues(trill, map, 0, r).map(i => i.code)).toContain('R2');
+    const fast = new BpmMap([{ ...meter, bpm: 240 }]);
+    expect(thumbIssues(trill.slice(0, 5), fast, 0, r).map(i => i.code)).toContain('R5');
+  });
+
+  it('NORMAL의 150ms 허용은 정확한 8분 양손 교대에만 적용한다', () => {
+    const r = thumbRules('NORMAL');
+    const first = tap(7680, 0, 1);
+    const at = (tempo: number, n: ChartNote) => thumbIssues([first,n], new BpmMap([{ ...meter, bpm: tempo }]), 0, r);
+    expect(at(200, tap(8160, 2, 2))).toEqual([]);
+    expect(at(202, tap(8160, 2, 2)).map(i => i.code)).toContain('R3');
+    expect(at(162, tap(8160, 1, 2)).map(i => i.code)).toContain('R3');
+    expect(at(162, tap(8159, 2, 2)).map(i => i.code)).toContain('R3');
+  });
+
+  it('명시한 고급 간격을 생성기의 패턴 예외가 낮추지 않는다', () => {
+    const opts = { difficulty: 'HARD', rule_overrides: { globalGap: 100 } };
+    const result = generateChart(analyze(fill.map(tick => candidate(tick))), opts);
+    expect(result.notes.map(n => n.tick)).toEqual([7680,8160]);
+    const normalOverride = resolveOptions({ difficulty: 'NORMAL', rule_overrides: { globalGap: 200 } });
+    expect(thumbIssues([tap(7680,0,1), tap(8160,2,2)], map, 0, normalOverride.rules).map(i => i.code)).toEqual(['R3']);
+  });
+
+  it('필인 전체가 예산에 맞아야 마디별로 원래 고른 정박과 함께 선택된다', () => {
+    const ticks = [...fill, 9600, 10560];
+    const ranked = ticks.map((tick, i) => ({ ...candidate(tick, i < 4 ? 0.3 : 1), tick, err_ms: 0 }))
+      .sort((a,b) => b.strength - a.strength || a.tick - b.tick);
+    const r = thumbRules('HARD');
+    expect([...selectFillBundles(new Map([[7680, { ranked, budget: 5 }]]), map, 0, r)]).toEqual([]);
+    expect([...selectFillBundles(new Map([[7680, { ranked, budget: 6 }]]), map, 0, r)]).toEqual(fill);
+  });
+
+  it('경계를 넘는 묶음은 두 마디의 예산과 마디당 한 묶음 제한을 모두 사용한다', () => {
+    const snapped = (tick: number) => ({ ...candidate(tick), tick, err_ms: 0 });
+    const left = [11280].map(snapped);
+    const right = [11520, 11760, 12000, 12960, 13200, 13440].map(snapped);
+    const r = thumbRules('HARD');
+    const bars = (budget: number) => new Map([[7680, { ranked: left, budget }], [11520, { ranked: right, budget: 6 }]]);
+    expect([...selectFillBundles(bars(0), map, 0, r)]).toEqual([12960, 13200, 13440]);
+    expect([...selectFillBundles(bars(1), map, 0, r)]).toEqual([11280, 11520, 11760, 12000]);
+    const runs = findFillRuns([...left,...right], map, 0, r);
+    expect(runs).toHaveLength(2);
+    expect(claimFillRuns(runs, map, r.fill!)).toEqual([runs[0]]);
+  });
+
+  it('이전 마디의 마지막 손과 홀드를 고려하고 같은 패턴의 세 번째 반복을 변주한다', () => {
+    const ticks = fill.map(tick => tick + 7680);
+    const r = thumbRules('HARD');
+    const motif = [0,2,1,3];
+    const prior = [7680,11520].flatMap((start, j) =>
+      motif.map((lane, i) => tap(start + i * 240, lane, j * 4 + i + 1)));
+    expect(repeatsPattern(prior, ticks.map((tick, i) => tap(tick, motif[i]!, i + 9)))).toBe(true);
+    const changed = placeFillPattern(ticks, prior, 9, map, 0, r)!;
+    expect(changed.map(n => n.lane)).not.toEqual(motif);
+    expect(repeatsPattern(prior, changed)).toBe(false);
+    expect(thumbIssues([...prior,...changed], map, 0, r)).toEqual([]);
+    expect(placeFillPattern(ticks, [tap(13920, 0, 1)], 2, map, 0, r)?.[0]?.lane).toBe(2);
+    const held: ChartNote = { ...tap(13920, 0, 1), type: 'hold', length_tick: 2880 };
+    expect(placeFillPattern(ticks, [held], 2, map, 0, { ...r, hold: 100 })).toBeUndefined();
   });
 });
 

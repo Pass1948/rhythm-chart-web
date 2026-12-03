@@ -4,6 +4,38 @@ import { pyRound } from '../core/util.ts';
 import { median } from '../analysis/dsp.ts';
 import type { Candidate } from '../analysis/types.ts';
 import type { SnappedCandidate } from './types.ts';
+import { barStartAt, claimFillRuns, findFillRuns, type ThumbRules } from './rules.ts';
+
+type BarBudget = { ranked: SnappedCandidate[]; budget: number };
+
+/** Keep the strong beats already selected by the budget, then spend the remaining slots on whole fills. */
+export function selectFillBundles(bars: ReadonlyMap<number, BarBudget>, map: BpmMap, offset: number,
+  rules: ThumbRules): Set<number> {
+  if (!rules.fill) return new Set();
+  const candidates = [...bars.values()].flatMap(({ ranked }) => ranked).sort((a,b) => a.tick - b.tick);
+  const strength = (run: SnappedCandidate[]) => run.reduce((sum, c) => sum + c.strength, 0) / run.length;
+  const runs = findFillRuns(candidates, map, offset, rules)
+    .sort((a,b) => strength(b) - strength(a) || a[0]!.tick - b[0]!.tick);
+  const strong = new Set<number>();
+  const capacity = new Map<number, number>();
+  for (const [bar, { ranked, budget }] of bars) {
+    const beats = ranked.slice(0, budget).filter(c => (c.tick - map.entryAt(c.tick).tick) % map.resolution === 0);
+    for (const c of beats) strong.add(c.tick);
+    capacity.set(bar, budget - beats.length);
+  }
+  const approved = claimFillRuns(runs, map, rules.fill, run => {
+    const costs = new Map<number, number>();
+    for (const c of run) {
+      if (strong.has(c.tick)) continue;
+      const bar = barStartAt(map, c.tick);
+      costs.set(bar, (costs.get(bar) ?? 0) + 1);
+    }
+    if ([...costs].some(([bar, cost]) => cost > capacity.get(bar)!)) return false;
+    for (const [bar, cost] of costs) capacity.set(bar, capacity.get(bar)! - cost);
+    return true;
+  });
+  return new Set(approved.flatMap(run => run.map(c => c.tick)));
+}
 
 /** 후보를 격자에 붙인다. 허용 오차를 넘으면 버린다. 같은 격자 칸에 여럿이면 가장 센 것만 남긴다. 반환: [칸 tick → 후보, 버린 개수] */
 export function snapCandidates(
@@ -49,12 +81,11 @@ export function selectByBarBudget(
   minGapMs: number,
   ramp: ((pos: number) => number) | null = null,
   relative = false,
+  patterns?: { rules: ThumbRules; offset: number },
 ): [SnappedCandidate[], { budget: number; gap: number }] {
   const bars = new Map<number, SnappedCandidate[]>();
   for (const [tick, c] of snapped) {
-    const entry = bpmMap.entryAt(tick);
-    const width = ticksPerBar(entry.beats_per_bar, entry.beat_unit);
-    const b = entry.tick + Math.floor((tick-entry.tick)/width)*width;
+    const b = barStartAt(bpmMap, tick);
     const list = bars.get(b);
     if (list) list.push(c);
     else bars.set(b, [c]);
@@ -63,7 +94,8 @@ export function selectByBarBudget(
   const sums = new Map<number, number>();
   for (const [b, lst] of bars) sums.set(b, lst.reduce((s, c) => s + c.strength, 0));
   const medianSum = median([...sums.values()]) || 1.0;
-  let chosen: SnappedCandidate[] = [];
+  const chosen: SnappedCandidate[] = [];
+  const budgets = new Map<number, BarBudget>();
   let droppedBudget = 0;
   const barKeys = [...bars.keys()];
   const lastBar = Math.max(...barKeys);
@@ -80,9 +112,17 @@ export function selectByBarBudget(
     }
     const budget = Math.trunc(Math.min(maxNps * barSec, Math.max(1, pyRound(npsBase * barSec * rel))));
     const ranked = [...bars.get(b)!].sort((x, y) => y.strength - x.strength || x.tick - y.tick);
-    const take = ranked.slice(0, budget);
+    budgets.set(b, { ranked, budget });
+  }
+  const bundleTicks = patterns ? selectFillBundles(budgets, bpmMap, patterns.offset, patterns.rules) : new Set<number>();
+  for (const [bar, { ranked, budget }] of budgets) {
+    const baseline = ranked.slice(0, budget);
+    const bundled = ranked.filter(c => bundleTicks.has(c.tick));
+    const take = bundled.length ? [...new Set([
+      ...bundled, ...baseline.filter(c => (c.tick - bpmMap.entryAt(bar).tick) % bpmMap.resolution === 0), ...ranked,
+    ])].slice(0, budget) : baseline;
     droppedBudget += ranked.length - take.length;
-    chosen = chosen.concat(take);
+    chosen.push(...take);
   }
   chosen.sort((x, y) => x.tick - y.tick);
   // 최소 간격 (마디 경계를 넘는 이웃까지 확인): 약한 쪽을 버린다

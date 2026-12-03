@@ -85,7 +85,8 @@
     "maxHold": 4000,
     "release": 300,
     "inner": 400,
-    "hold": 10
+    "hold": 10,
+    "eighthAlternateGap": 150
   },
   "HARD": {
     "handGap": 200,
@@ -102,7 +103,9 @@
     "maxHold": 4000,
     "release": 200,
     "inner": 250,
-    "hold": 12
+    "hold": 12,
+    "fill": {"minNotes": 3, "maxNotes": 4, "restBeats": 1, "perBar": 1, "maxSameHandRun": 1,
+             "globalGap": 85, "handGap": 175, "window": 4}
   },
   "GLIITCH": {
     "handGap": 150,
@@ -119,7 +122,9 @@
     "maxHold": 4000,
     "release": 150,
     "inner": 150,
-    "hold": 12
+    "hold": 12,
+    "fill": {"minNotes": 3, "maxNotes": 8, "restBeats": 0, "maxSameHandRun": 2,
+             "globalGap": 85, "handGap": 85, "laneGap": 175}
   }
 },
   "difficulties": {
@@ -162,5 +167,6 @@
     "pattern_bars": [1, 2]
   },
   "generation": {"grid_tolerance_ms": 30, "hold_cap_multiplier": 2.0, "seed": 19491,
+                 "pattern_repeat": {"min_notes": 4, "max_notes": 8, "repetitions": 3},
                  "grid_tolerance_presets": {"strict": 30, "normal": 45, "loose": 60}}
 }

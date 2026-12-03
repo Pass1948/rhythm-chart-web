@@ -5,7 +5,7 @@ exports[`변경 전 162 BPM 기준선 > GLIITCH 16분 점프스트림 1`] = `
   "changes": [
     {
       "action": "롱노트",
-      "tick": 8160,
+      "tick": 15360,
     },
   ],
   "notes": [
@@ -16,69 +16,69 @@ exports[`변경 전 162 BPM 기준선 > GLIITCH 16분 점프스트림 1`] = `
       "type": "tap",
     },
     {
-      "id": 9,
+      "id": 2,
       "lane": 2,
       "tick": 7920,
       "type": "tap",
     },
     {
-      "id": 10,
-      "lane": 1,
-      "length_tick": 6720,
-      "tick": 8160,
-      "type": "hold",
-    },
-    {
-      "id": 11,
-      "lane": 3,
-      "tick": 8400,
-      "type": "tap",
-    },
-    {
-      "id": 12,
-      "lane": 0,
-      "tick": 15360,
-      "type": "tap",
-    },
-    {
-      "id": 2,
-      "lane": 2,
-      "tick": 15360,
-      "type": "tap",
-    },
-    {
       "id": 3,
       "lane": 1,
-      "tick": 19200,
+      "tick": 8160,
       "type": "tap",
     },
     {
       "id": 4,
       "lane": 3,
-      "tick": 23040,
+      "tick": 8400,
       "type": "tap",
     },
     {
       "id": 5,
       "lane": 0,
-      "tick": 26880,
+      "length_tick": 7200,
+      "tick": 15360,
+      "type": "hold",
+    },
+    {
+      "id": 12,
+      "lane": 2,
+      "tick": 15360,
       "type": "tap",
     },
     {
       "id": 6,
       "lane": 2,
-      "tick": 30720,
+      "tick": 19200,
       "type": "tap",
     },
     {
       "id": 7,
       "lane": 1,
-      "tick": 34560,
+      "tick": 23040,
       "type": "tap",
     },
     {
       "id": 8,
       "lane": 3,
+      "tick": 26880,
+      "type": "tap",
+    },
+    {
+      "id": 9,
+      "lane": 0,
+      "tick": 30720,
+      "type": "tap",
+    },
+    {
+      "id": 10,
+      "lane": 2,
+      "tick": 34560,
+      "type": "tap",
+    },
+    {
+      "id": 11,
+      "lane": 1,
       "tick": 38400,
       "type": "tap",
     },
@@ -88,16 +88,7 @@ exports[`변경 전 162 BPM 기준선 > GLIITCH 16분 점프스트림 1`] = `
 
 exports[`변경 전 162 BPM 기준선 > HARD 16분 필인 0→2→1→3 1`] = `
 {
-  "changes": [
-    {
-      "action": "제외",
-      "tick": 7920,
-    },
-    {
-      "action": "제외",
-      "tick": 8400,
-    },
-  ],
+  "changes": [],
   "notes": [
     {
       "id": 1,
@@ -108,7 +99,19 @@ exports[`변경 전 162 BPM 기준선 > HARD 16분 필인 0→2→1→3 1`] = `
     {
       "id": 2,
       "lane": 2,
+      "tick": 7920,
+      "type": "tap",
+    },
+    {
+      "id": 3,
+      "lane": 1,
       "tick": 8160,
+      "type": "tap",
+    },
+    {
+      "id": 4,
+      "lane": 3,
+      "tick": 8400,
       "type": "tap",
     },
   ],
@@ -117,16 +120,7 @@ exports[`변경 전 162 BPM 기준선 > HARD 16분 필인 0→2→1→3 1`] = `
 
 exports[`변경 전 162 BPM 기준선 > NORMAL 8분 교대 1`] = `
 {
-  "changes": [
-    {
-      "action": "제외",
-      "tick": 8160,
-    },
-    {
-      "action": "제외",
-      "tick": 9120,
-    },
-  ],
+  "changes": [],
   "notes": [
     {
       "id": 1,
@@ -137,7 +131,19 @@ exports[`변경 전 162 BPM 기준선 > NORMAL 8분 교대 1`] = `
     {
       "id": 2,
       "lane": 2,
+      "tick": 8160,
+      "type": "tap",
+    },
+    {
+      "id": 3,
+      "lane": 1,
       "tick": 8640,
+      "type": "tap",
+    },
+    {
+      "id": 4,
+      "lane": 3,
+      "tick": 9120,
       "type": "tap",
     },
   ],
@@ -224,4 +230,4 @@ exports[`변경 전 162 BPM 기준선 > 마디 경계를 걸친 롱노트 후보
 }
 `;
 
-exports[`변경 전 162 BPM 기준선 > 합성 입력 128개의 기존 노트와 변경 내역 1`] = `"0741e045ee57d6731b0b90286cc08fb73850746e5ce5a1c740d0434db92b4d35"`;
+exports[`변경 전 162 BPM 기준선 > 합성 입력 128개의 기존 노트와 변경 내역 1`] = `"40c56cc44a1f65024d9eb065e590a6fed8995fa9ff39b9f21827b7d90f82deda"`;
