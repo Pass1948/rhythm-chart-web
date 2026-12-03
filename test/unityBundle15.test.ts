@@ -61,6 +61,17 @@ describe('15 유니티 묶음', () => {
 
   it('④ 난이도 이름 매핑', () => {
     expect(['EASY', 'NORMAL', 'HARD', 'CUSTOM', 'X'].map(difficultyEnum)).toEqual(['Easy', 'Normal', 'Hard', 'Custom', 'Custom']);
+    expect(difficultyEnum('GLITCH')).toBe('GLIITCH');
+  });
+
+  it('GLITCH 채보를 GLIITCH 이름으로 묶는다', async () => {
+    const chart = makeChart();
+    chart.difficulties[1]!.name = 'GLITCH';
+    const bundle = await buildUnityBundle({ chart, audioBlob: audio });
+    const exported = bundle.files.find(file => file.name === 'chart_GLIITCH.json');
+    expect(bundle.summary.charts[0]?.difficulty).toBe('GLIITCH');
+    expect(JSON.parse(String(exported?.data)).difficulties[0].name).toBe('GLIITCH');
+    expect(chart.difficulties[1]!.name).toBe('GLITCH');
   });
 
   it('⑤⑥ 두 CSV의 헤더·열 개수·BOM·\\r\\n', async () => {

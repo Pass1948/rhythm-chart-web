@@ -129,8 +129,10 @@ export function generateChart(analysis:AnalysisResult, options:GenerateOptions={
       recordReason(reasons.outside_range, tick);
     }
   }
+  let selectedFillTicks: ReadonlySet<number> | undefined;
   const [selected]=selectByBarBudget(snapped,map,opt.nps,opt.rules.nps,0,
-    p=>p<0.1 ? 0.75+p*2.5 : 1+Math.max(0,p-0.5)*0.4,true,{ rules: opt.rules, offset });
+    p=>p<0.1 ? 0.75+p*2.5 : 1+Math.max(0,p-0.5)*0.4,true,
+    { rules: opt.rules, offset, onFillSelection: ticks => { selectedFillTicks = ticks; } });
   const changeReasons: GenerationChangeReason[] = [];
   const repairExclusions = new Map<number, string>();
   const {notes,changes}=assignNotes(selected,map,offset,end,opt, reason => {
@@ -138,7 +140,7 @@ export function generateChart(analysis:AnalysisResult, options:GenerateOptions={
     changeReasons.push(reason);
     recordReason(stage === 'rules' ? reasons.rules : reasons.repair[stage], tick, code);
     if (stage === 'removed') repairExclusions.set(tick, code);
-  });
+  }, selectedFillTicks);
   const budgetTicks = new Set(selected.map(c => c.tick));
   for (const tick of snapped.keys()) if (!budgetTicks.has(tick)) {
     changes.push({tick,action:"마디 예산으로 제외"});

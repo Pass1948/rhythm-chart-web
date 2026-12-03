@@ -6,6 +6,7 @@
  */
 import { BpmMap, ChartFormatError, chartKeyMode, exportUnitySplit, sha256Hex } from '../core/index.ts';
 import type { ChartV2, UnityChart, UnityNote } from '../core/index.ts';
+import { generationDifficultyKey } from '../generate/rules.ts';
 
 export const BUNDLE_FORMAT = 'chart-bundle.v2';
 
@@ -166,7 +167,7 @@ export function bpmSummary(chart: ChartV2): { bpm: number; bpmMin: number; bpmMa
 /** 난이도 이름 → 유니티 열거형 이름 */
 export function difficultyEnum(name: string): 'Easy' | 'Normal' | 'Hard' | 'GLIITCH' | 'Custom' {
   const m: Record<string, 'Easy' | 'Normal' | 'Hard' | 'GLIITCH'> = { GLIITCH: 'GLIITCH', EASY: 'Easy', NORMAL: 'Normal', HARD: 'Hard' };
-  return m[name] ?? 'Custom';
+  return m[generationDifficultyKey(name)] ?? 'Custom';
 }
 
 /** 음원 파일 이름의 확장자(소문자, 없으면 mp3) */
@@ -248,7 +249,8 @@ export async function buildUnityBundle(input: BuildBundleInput): Promise<UnityBu
     const d = p.difficulties[0]!;
     const diff = difficultyEnum(d.name);
     const file = `chart_${diff}.json`;
-    const text = JSON.stringify(p, null, 2);
+    const output = diff === 'GLIITCH' ? { ...p, difficulties: [{ ...d, name: diff }] } : p;
+    const text = JSON.stringify(output, null, 2);
     const bytes = utf8(text);
     const hash = await sha256Hex(bytes); // 실제 난이도 JSON 바이트의 해시
     const s = chartStats(d.notes);

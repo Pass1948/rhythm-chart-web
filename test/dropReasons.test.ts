@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { AnalysisResult, Candidate } from '../src/analysis/types.ts';
 import type { ChartNote } from '../src/core/schema.ts';
 import { BpmMap } from '../src/core/timing.ts';
@@ -9,6 +9,8 @@ import { assignNotes } from '../src/generate/lanes4.ts';
 import { selectFillBundles } from '../src/generate/noteTypes.ts';
 import { placeFillPattern, repeatsPattern } from '../src/generate/patterns.ts';
 import { claimFillRuns, findFillRuns, thumbIssues, thumbRules } from '../src/generate/rules.ts';
+import * as ruleChecks from '../src/generate/rules.ts';
+import { sanitizeGenOverrides } from '../src/generate/ruleFields.ts';
 import type { GenerateOptions, GenerateResult, GenerationChangeReason } from '../src/generate/types.ts';
 
 const bpm = 162;
@@ -61,6 +63,96 @@ const cases: { name: string; options: GenerateOptions; candidates: Candidate[]; 
 ];
 
 const tap = (tick: number, lane: number, id: number): ChartNote => ({ tick, lane, id, type: 'tap' });
+
+describe('2단계 검토 재현', () => {
+  it('필인이 있는 긴 채보에서 후보 검사는 주변 노트만 받는다', () => {
+    const tail = 80 * 960;
+    const lateTap = 9600 + tail - 960;
+    const ticks = [...fill, ...Array.from({ length: 80 }, (_, i) => 9600 + i * 960),
+      ...fill.map(tick => tick + 9600 + tail)];
+    const inspect = vi.spyOn(ruleChecks, 'thumbIssues');
+    try {
+      const { notes } = assignNotes(ticks.map(tick => ({ ...candidate(tick, tick === lateTap ? 1 : 0.8), tick, err_ms: 0 })),
+        map, 0, map.tickToMs(ticks.at(-1)! + 960), resolveOptions({ difficulty: 'GLIITCH', hold_percent: 0 }));
+      const finalTick = ticks.at(-1)!;
+      expect(notes.map(note => note.tick)).toContain(finalTick);
+      for (const tick of [lateTap, finalTick]) {
+        const checks = inspect.mock.calls.filter(([list]) => list.at(-1)?.tick === tick && list.length < notes.length);
+        expect(checks.length).toBeGreaterThan(0);
+        expect(checks.every(([list]) => list.every(note => note.tick >= tick - 12 * 960))).toBe(true);
+        if (tick === lateTap) {
+          expect(checks.some(([list]) => list.filter(note => note.tick === lateTap).length === 2)).toBe(true);
+        }
+      }
+    } finally {
+      inspect.mockRestore();
+    }
+  });
+
+  it('검사 범위가 앞선 HARD 필인 중간에 걸쳐도 뒤쪽 단타를 남긴다', () => {
+    const ticks = [14880, 15120, 15360, 15600, 23040];
+    const input = ticks.map(tick => ({ ...candidate(tick), tick, err_ms: 0 }));
+    const result = assignNotes(input, map, 0, duration - 1000, resolveOptions({ difficulty: 'HARD' }));
+    expect(result.notes.map(note => note.tick)).toEqual(ticks);
+    expect(result.changes).toEqual([]);
+  });
+
+  it('예산이 남아도 같은 마디에서 뒤쪽의 강한 HARD 필인이 살아남는다', () => {
+    const strong = fill.map(tick => tick + 1920);
+    const candidates = [...fill.map(tick => candidate(tick, 0.4)), ...strong.map(tick => candidate(tick, 0.9))];
+    const result = generateChart(analyze(candidates), { difficulty: 'HARD', density_scale: 1.5 });
+    expect(result.stats.drop_reasons?.bar_budget.count).toBe(0);
+    expect(result.notes.map(note => note.tick)).toEqual(expect.arrayContaining(strong));
+    expect(result.validation).toMatchObject({ error_count: 0, warning_count: 0 });
+  });
+
+  it('기본 간격을 지키는 앞쪽 단타가 변속 경계를 넘는 강한 HARD 필인 예외를 선점하지 않는다', () => {
+    const tempo = new BpmMap([{ ...meter, bpm: 140 }, { ...meter, tick: 11520 }]);
+    const weak = [7680, 7920, 8160], strong = [11280, 11520, 11760, 12000];
+    const candidates = [...weak, ...strong].map(tick => ({
+      ...candidate(tick, tick < strong[0]! ? 0.4 : 0.9), time_ms: tempo.tickToMs(tick),
+    }));
+    const result = generateChart(analyze(candidates), { difficulty: 'HARD', density_scale: 1.5, bpm_map: tempo.toList() });
+    expect(result.stats.drop_reasons?.bar_budget.count).toBe(0);
+    expect(result.notes.map(note => note.tick)).toEqual([...weak, ...strong]);
+    expect(result.validation).toMatchObject({ error_count: 0, warning_count: 0 });
+  });
+
+  it.each([172, 176.4])('%s BPM HARD에서 배치 불가능한 필인에 예산과 편집기 예외를 쓰지 않는다', bpm => {
+    const fast = new BpmMap([{ ...meter, bpm }]);
+    const ranked = fill.map(tick => ({ ...candidate(tick, 0.4), tick, err_ms: 0 }));
+    const r = thumbRules('HARD');
+    const { chart } = generateChart(analyze([]), { difficulty: 'HARD', bpm_map: fast.toList() });
+    chart.difficulties[0]!.notes = fill.map((tick, i) => tap(tick, [0, 2, 1, 3][i]!, i + 1));
+    expect(placeFillPattern(fill, [], 1, fast, 0, r)).toBeUndefined();
+    expect.soft(selectFillBundles(new Map([[7680, { ranked, budget: 4 }]]), fast, 0, r).size).toBe(0);
+    expect.soft(validateIssues(chart).map(issue => issue.code)).toContain('R3');
+  });
+
+  it.each(['chord before', 'chord after', 'hold before', 'hold after'])('GLIITCH 필인 경계를 유지한다 (%s)', kind => {
+    const fast = new BpmMap([{ ...meter, bpm: 172 }]);
+    const firstId = 1, lastId = fill.length;
+    const notes = fill.map((tick, i) => tap(tick, [0, 2, 1, 3][i]!, firstId + i));
+    const adjacent = kind.endsWith('before') ? fill[0]! - 240 : fill.at(-1)! + 240;
+    if (kind.startsWith('chord')) notes.push(tap(adjacent, 0, 5), tap(adjacent, 2, 6));
+    else notes.push({ ...tap(adjacent, 3, 5), type: 'hold', length_tick: 240 });
+    notes.sort((a, b) => a.tick - b.tick);
+    const { chart } = generateChart(analyze([]), { difficulty: 'GLIITCH', bpm_map: fast.toList() });
+    chart.difficulties[0]!.notes = notes;
+    const r3 = validateIssues(chart).filter(issue => issue.code === 'R3');
+    expect(r3.some(issue => issue.note_ids.every(id => id >= firstId && id <= lastId))).toBe(false);
+    expect(r3.some(issue => issue.note_ids.includes(5))).toBe(true);
+  });
+
+  it('GLITCH 고급 설정을 기존 GLIITCH 키로 저장한다', () => {
+    expect(sanitizeGenOverrides({ GLITCH: { density: 75 }, unified: { GLITCH: { density: 60 } } }))
+      .toEqual({ GLIITCH: { density: 75 } });
+    expect(sanitizeGenOverrides({ unified: { GLITCH: { rules: { nps: 9 } } } }))
+      .toEqual({ GLIITCH: { rules: { nps: 9 } } });
+    expect(sanitizeGenOverrides({ GLITCH: { density: 75 }, GLIITCH: { density: 60 } }))
+      .toEqual({ GLIITCH: { density: 60 } });
+  });
+});
 const patternCases = [
   { name: 'NORMAL 8분 교대', difficulty: 'NORMAL', notes: normal.map((tick, i) => tap(tick, [0, 2, 1, 3][i]!, i + 1)), codes: [] },
   { name: 'HARD 16분 필인', difficulty: 'HARD', notes: fill.map((tick, i) => tap(tick, [0, 2, 1, 3][i]!, i + 1)), codes: [] },

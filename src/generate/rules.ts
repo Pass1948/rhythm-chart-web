@@ -38,13 +38,16 @@ export function findFillRuns<T extends FillInput>(inputs: readonly T[], map: Bpm
   const step = map.resolution / 4;
   const rest = map.resolution * fill.restBeats;
   const minGap = Math.min(rules.globalGap, fill.globalGap);
+  const minHandGap = Math.min(rules.handGap, fill.handGap);
   const time = (n: T) => pyRound(map.tickToMs(n.tick) + offset);
   const runs: T[][] = [];
   let previousEnd = -Infinity;
   for (let start = 0; start < inputs.length;) {
+    const first = inputs[start]!;
     let end = start + 1;
-    while (end < inputs.length && inputs[end]!.tick - inputs[end - 1]!.tick === step) end++;
-    const first = inputs[start]!, last = inputs[end - 1]!;
+    while (first.tap !== false && end < inputs.length && inputs[end]!.tap !== false &&
+           inputs[end]!.tick - inputs[end - 1]!.tick === step) end++;
+    const last = inputs[end - 1]!;
     if (end - start >= fill.minNotes && end - start <= fill.maxNotes &&
         first.tick - previousEnd >= rest && (inputs[end]?.tick ?? Infinity) - last.tick >= rest) {
       const run = inputs.slice(start, end);
@@ -54,7 +57,8 @@ export function findFillRuns<T extends FillInput>(inputs: readonly T[], map: Bpm
         sameHand = n.hand !== undefined && n.hand === lastHand ? sameHand + 1 : 1;
         lastHand = n.hand;
         return n.tap !== false && sameHand <= fill.maxSameHandRun &&
-          (i === 0 || time(n) - time(run[i - 1]!) >= minGap);
+          (i === 0 || time(n) - time(run[i - 1]!) >= minGap) &&
+          (fill.maxSameHandRun !== 1 || i < 2 || time(n) - time(run[i - 2]!) >= minHandGap);
       })) runs.push(run);
     }
     for (let i = start; i < end; i++) {
@@ -123,7 +127,21 @@ export function thumbIssues(
         tap: group.length === 1 && n.type === 'tap', hand: n.hand, n,
         endTick: Math.max(...group.map(x => x.tick + (x.length_tick ?? 0))) };
     });
-    claimFillRuns(findFillRuns(inputs, map, offset, r), map, r.fill).forEach((run, index) => {
+    const runs = findFillRuns(inputs, map, offset, r);
+    if (r.fill.perBar !== undefined) {
+      // A tap run legal at the base gaps must not take a bar's exception from a faster fill.
+      const needsGapException = (run: typeof inputs) => {
+        const lastHandMs = [-Infinity, -Infinity];
+        return run.some(({ n }, i) => {
+          const handGap = n.ms - lastHandMs[n.hand]!;
+          const globalGap = n.ms - (run[i - 1]?.n.ms ?? -Infinity);
+          lastHandMs[n.hand] = n.ms;
+          return handGap < r.handGap || globalGap < r.globalGap;
+        });
+      };
+      runs.sort((a, b) => Number(needsGapException(b)) - Number(needsGapException(a)));
+    }
+    claimFillRuns(runs, map, r.fill).forEach((run, index) => {
       for (const { n } of run) fillOf.set(n, index);
     });
   }

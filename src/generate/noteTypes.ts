@@ -81,7 +81,7 @@ export function selectByBarBudget(
   minGapMs: number,
   ramp: ((pos: number) => number) | null = null,
   relative = false,
-  patterns?: { rules: ThumbRules; offset: number },
+  patterns?: { rules: ThumbRules; offset: number; onFillSelection?: (ticks: ReadonlySet<number>) => void },
 ): [SnappedCandidate[], { budget: number; gap: number }] {
   const bars = new Map<number, SnappedCandidate[]>();
   for (const [tick, c] of snapped) {
@@ -115,6 +115,7 @@ export function selectByBarBudget(
     budgets.set(b, { ranked, budget });
   }
   const bundleTicks = patterns ? selectFillBundles(budgets, bpmMap, patterns.offset, patterns.rules) : new Set<number>();
+  patterns?.onFillSelection?.(bundleTicks);
   for (const [bar, { ranked, budget }] of budgets) {
     const baseline = ranked.slice(0, budget);
     const bundled = ranked.filter(c => bundleTicks.has(c.tick));

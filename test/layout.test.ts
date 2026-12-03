@@ -5,6 +5,11 @@ import { isInGridY, msOfY, yOfMs } from '../src/editor/js/vertical_geometry';
 import { actionOnMove, clampSpan, computePlayLayout, dragScroll, layoutModeOf, pinchView, startPinch, isPhoneLandscape, TAB_CARDS } from '../src/ui/layout/layoutLogic';
 
 describe('편집기 탭의 카드 구성', () => {
+  it('검사 카드 생성 요약에 고급 규칙과 검사 기준의 차이를 안내한다', () => {
+    const html = readFileSync('src/editor/index.html', 'utf8');
+    const details = html.match(/id="generationReasons"[\s\S]*?<\/details>/)?.[0];
+    expect(details).toContain('고급 규칙 값을 바꾸면 편집기 검사는 기본 프리셋 기준으로 경고합니다.');
+  });
   it('선택한 노트 패널은 편집 탭의 세로 캔버스 아래에 있고 오류·경고 목록은 검사 탭에 있다', () => {
     const html = readFileSync('src/editor/index.html', 'utf8');
     const editCard = html.match(new RegExp(`<section [^>]*data-tab="edit"[^>]*id="${TAB_CARDS.edit[0]}"[^>]*>([\\s\\S]*?)</section>`))?.[1];

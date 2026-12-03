@@ -26,7 +26,7 @@ export function repeatsPattern(previous: readonly ChartNote[], added: readonly C
 
 /** Try the other hand first, then vary the lanes while retaining the selected onset group. */
 export function placeFillPattern(ticks: readonly number[], prefix: ChartNote[], id: number,
-  map: BpmMap, offset: number, rules: ThumbRules): ChartNote[] | undefined {
+  map: BpmMap, offset: number, rules: ThumbRules, checkPrefix: readonly ChartNote[] = prefix): ChartNote[] | undefined {
   const last = prefix.at(-1);
   const startHands = last && Number(last.lane) < 2 ? [2, 0] : [0, 2];
   let repeated: ChartNote[] | undefined;
@@ -39,7 +39,7 @@ export function placeFillPattern(ticks: readonly number[], prefix: ChartNote[], 
     }
     for (const lanes of patterns) {
       const proposed = ticks.map((tick, i): ChartNote => ({ id: id + i, tick, lane: lanes[i % lanes.length]!, type: 'tap' }));
-      if (thumbIssues([...prefix, ...proposed], map, offset, rules).length) continue;
+      if (thumbIssues([...checkPrefix, ...proposed], map, offset, rules).length) continue;
       if (!repeatsPattern(prefix, proposed)) return proposed;
       repeated ??= proposed;
     }

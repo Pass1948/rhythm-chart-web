@@ -1,3 +1,5 @@
+import { generationDifficultyKey } from './rules.ts';
+
 export const fields = [
   { key: 'handGap', label: '같은 손 간격(ms)', max: 3000, step: 1 },
   { key: 'laneGap', label: '같은 레인 간격(ms)', max: 3000, step: 1 },
@@ -21,9 +23,11 @@ export type GenOverrides = Record<string, Override>;
 export function sanitizeGenOverrides(raw: unknown): GenOverrides {
   if (!raw || typeof raw !== 'object') return {};
   const source = raw as Record<string, any>;
+  const entryFor = (entries: Record<string, any> | undefined, diff: string) =>
+    entries?.[diff] ?? Object.entries(entries ?? {}).find(([name]) => generationDifficultyKey(name) === diff)?.[1];
   const result: GenOverrides = {};
   for (const diff of ['EASY','NORMAL','HARD','GLIITCH','CUSTOM']) {
-    const entry = source[diff] ?? source.unified?.[diff];
+    const entry = entryFor(source, diff) ?? entryFor(source.unified, diff);
     if (!entry) continue;
     const clean: Override = {};
     for (const [key,min,max] of [['density',10,100],['amount',0,3],['simultaneous',0,100]] as const) {
