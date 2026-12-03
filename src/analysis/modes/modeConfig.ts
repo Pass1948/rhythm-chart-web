@@ -85,3 +85,8 @@ export const VOCAL = {
   refineBackMs: 45,
   refineFwdMs: 30,
 };
+
+/** 차이 성분이 충분할 때 가운데 성분을 보컬 근사에 사용할 수 있다. */
+export function hasStereoEnergy(midEnergy: number, sideEnergy: number): boolean {
+  return midEnergy > 0 && sideEnergy / midEnergy >= VOCAL.monoSideRatio;
+}

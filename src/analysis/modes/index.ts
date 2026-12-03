@@ -5,6 +5,7 @@
  * 화면 쪽에서 쓰는 도우미(스테레오 디코딩, mode 필드 붙이기)는 `modes/api.ts` 에 따로 있다(워커 묶음에 화면 코드가 섞이지 않게).
  */
 import { registerMode } from '../modeRegistry.ts';
+import type { ModeFn } from '../modeRegistry.ts';
 import { detectDrums } from './drums.ts';
 import { detectMelody } from './melody.ts';
 import { detectVocal } from './vocal.ts';
@@ -12,3 +13,10 @@ import { detectVocal } from './vocal.ts';
 registerMode('drums', detectDrums);
 registerMode('melody', detectMelody);
 registerMode('vocal', detectVocal);
+
+/** 외부에서 등록한 검출기는 자체 후보 형식을 그대로 반환한다. */
+export function usesBuiltInCandidates(mode: ModeFn | undefined): boolean {
+  return !mode || mode === detectDrums || mode === detectMelody || mode === detectVocal;
+}
+
+export { detectVocal };

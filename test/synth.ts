@@ -11,6 +11,32 @@ function lcg(seed: number): () => number {
   };
 }
 
+/** 짧은 타격과 천천히 줄어드는 광대역 잔향. */
+export function makeReverberantHit(): Float32Array {
+  const sr = 22050;
+  const y = new Float32Array(2 * sr);
+  const noise = lcg(25);
+  for (let i = 0; i < sr; i++) {
+    const t = i / sr;
+    y[Math.round(0.4 * sr) + i] = 1.6 * noise() * Math.exp(-t * 1.6);
+  }
+  return y;
+}
+
+/** 일정 간격으로 반복되는 40ms 광대역 하이햇. */
+export function makePeriodicHats(periodMs: number): { samples: Float32Array; hits: number[] } {
+  const sr = 22050;
+  const samples = new Float32Array(4 * sr);
+  const hits: number[] = [];
+  const noise = lcg(7);
+  for (let t = 300; t < 3800; t += periodMs) {
+    hits.push(t);
+    const start = Math.round(t * sr / 1000);
+    for (let i = 0; i < 0.04 * sr; i++) samples[start + i] = 1.6 * noise() * Math.exp(-i / (0.008 * sr));
+  }
+  return { samples, hits };
+}
+
 export interface SyntheticOptions {
   bpm: number;
   seconds: number;

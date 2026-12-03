@@ -27,7 +27,7 @@ export interface DrumMelody {
 const SR = 22050;
 
 /** 멜로디 한 음: 기본음 + 2배음·3배음, 10ms 부드러운 시작, 길이 len 초, 끝에 짧게 줄어듦 */
-function addTone(y: Float32Array, startMs: number, freq: number, len: number, amp: number): void {
+export function addTone(y: Float32Array, startMs: number, freq: number, len: number, amp: number): void {
   const s0 = Math.floor((startMs / 1000) * SR);
   const n = Math.floor(len * SR);
   for (let i = 0; i < n && s0 + i < y.length; i++) {
