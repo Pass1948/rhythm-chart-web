@@ -12,6 +12,41 @@ export function fourLaneCycle(lanes: readonly number[]): string | undefined {
   return [...lanes.slice(start), ...lanes.slice(0, start)].join('');
 }
 
+export function isRepeatedSound(first: Candidate | undefined, next: Candidate | undefined): boolean {
+  return !!first?.roles && !!next?.roles && primaryRole(first.roles) === primaryRole(next.roles) &&
+    first.band === next.band && Math.abs(first.strength - next.strength) <= 0.15;
+}
+
+export const GLIITCH_REPEAT_BEATS = 0.25;
+
+export function repeatedTapIssues(
+  sorted: readonly ChartNote[], source: ReadonlyMap<number, Candidate>, resolution: number,
+): { code: string; note_ids: number[] }[] {
+  const issues: { code: string; note_ids: number[] }[] = [];
+  let run = 0;
+  let previousTap: ChartNote | undefined;
+  const minimum = resolution * GLIITCH_REPEAT_BEATS;
+  for (const [index, note] of sorted.entries()) {
+    if (note.type !== 'tap' || typeof note.lane !== 'number' ||
+        sorted[index - 1]?.tick === note.tick || sorted[index + 1]?.tick === note.tick) {
+      previousTap = undefined;
+      run = 0;
+      continue;
+    }
+    if (previousTap?.lane === note.lane) {
+      if (note.tick - previousTap.tick < minimum ||
+          !isRepeatedSound(source.get(previousTap.tick), source.get(note.tick))) {
+        issues.push({ code: 'unsupported_repeat_tap', note_ids: [previousTap.id, note.id] });
+      }
+      if (++run >= 4) issues.push({ code: 'repeat_tap_limit', note_ids: sorted.slice(index - 3, index + 1).map(n => n.id) });
+    } else {
+      run = 1;
+    }
+    previousTap = note;
+  }
+  return issues;
+}
+
 /** Find equally spaced ABAB trills of single taps. Input is sorted by tick. */
 export function tapTrills(notes: readonly ChartNote[], resolution: number, minHeads: number): ChartNote[][] {
   const trills: ChartNote[][] = [];
@@ -77,6 +112,11 @@ export function musicalPatternIssues(
         issues.push({ code: 'mixed_trill', note_ids: noteIds });
       }
     }
+  }
+  if (difficulty === 'GLIITCH') {
+    const mixedJacks = new Set(issues.filter(issue => issue.code === 'mixed_jack').map(issue => issue.note_ids.join(':')));
+    issues.push(...repeatedTapIssues(sorted, source, resolution)
+      .filter(issue => issue.code !== 'unsupported_repeat_tap' || !mixedJacks.has(issue.note_ids.join(':'))));
   }
   return issues;
 }

@@ -1,6 +1,7 @@
 import type { ChartNote, SlidePoint } from './schema.ts';
 
 export const SLIDE_WINDOW_MS = 120;
+export const SLIDE_HEAD_GAP_MS = 260;
 // Unity의 단타 입력 후보 범위(Perfect~Bad).
 const TAP_WINDOW_MS = 140;
 
@@ -16,7 +17,7 @@ export function hasSlidePoints(notes: readonly { slide_points?: unknown }[]): bo
   return notes.some(({ slide_points }) => Array.isArray(slide_points) && slide_points.length > 0);
 }
 
-function isSlideLane(lane: unknown): lane is SlidePoint['lane'] {
+export function isSlideLane(lane: unknown): lane is SlidePoint['lane'] {
   return lane === 0 || lane === 1 || lane === 2 || lane === 3;
 }
 

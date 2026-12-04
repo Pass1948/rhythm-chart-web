@@ -1,7 +1,7 @@
 import { primaryRole } from '../analysis/candidateEvidence.ts';
 import { fourKeyHand, type ChartNote } from '../core/schema.ts';
 import type { BpmMap } from '../core/timing.ts';
-import { fourLaneCycle } from './patterns.ts';
+import { fourLaneCycle, GLIITCH_REPEAT_BEATS, isRepeatedSound } from './patterns.ts';
 import { PyRandom } from './pyRandom.ts';
 import { barStartAt } from './rules.ts';
 import type { SnappedCandidate } from './types.ts';
@@ -59,8 +59,7 @@ function motifPreference(group: readonly ChartNote[], sounds: readonly SnappedCa
       group[i + 2]!.tick - group[i + 1]!.tick === gap);
     if (repeat) scores.trill = -0.85;
   }
-  if (difficulty === 'GLIITCH' && group.length >= 3 && roles[0] && roles[0] === roles[1] &&
-      sounds[0]!.band === sounds[1]!.band && Math.abs(sounds[0]!.strength - sounds[1]!.strength) <= 0.15 &&
+  if (difficulty === 'GLIITCH' && group.length >= 3 && isRepeatedSound(sounds[0], sounds[1]) &&
       group[1]!.tick - group[0]!.tick === resolution / 2) scores.miniJack = -1.15;
   return scores;
 }
@@ -84,7 +83,10 @@ export function shapeLaneFlow(notes: readonly ChartNote[], map: BpmMap, difficul
   const recentFamilies: Family[] = [];
   let motionRun: { motion: ReturnType<typeof motifMotion>; start: number; end: number } | undefined;
   const highDifficulty = difficulty === 'HARD' || difficulty === 'GLIITCH';
+  const shapeRepeats = difficulty === 'GLIITCH';
+  const movementCosts = shapeRepeats ? [2.6, 0.18, 0.25, 0.54] : [2.6, 0, 0.45, 1.05];
   const barPressure = highDifficulty ? 0.4 : 0.85;
+  const minRepeatGap = map.resolution * GLIITCH_REPEAT_BEATS;
   const seed = [...source.values()].reduce((sum, c) => Math.imul(sum ^ c.tick, 31) + Math.round(c.strength * 1000), 1);
   const random = new PyRandom(seed >>> 0);
   const singleTaps = notes.map((note, i) => note.type === 'tap' &&
@@ -125,6 +127,11 @@ export function shapeLaneFlow(notes: readonly ChartNote[], map: BpmMap, difficul
     while (lastChord >= 0 && prefix[lastChord]!.tick !== notes[start - prefix.length + lastChord - 1]?.tick) lastChord--;
     const preceding = prefix.slice(lastChord + 1).map(note => Number(note.lane));
     const { cycles, grams } = recentPatterns(preceding);
+    const repeat = group.map((note, i) => {
+      const previous = notes[start + i - 1];
+      return shapeRepeats && previous && singleTaps[start + i - 1] && note.tick - previous.tick >= minRepeatGap &&
+        note.tick - previous.tick <= map.resolution && isRepeatedSound(source.get(previous.tick), source.get(note.tick));
+    });
     const handDifference = (lanes: readonly number[]) => lanes.reduce((sum, lane) => sum + (lane < 2 ? 1 : -1), 0);
     const barDifference = handDifference(prefix.filter(note => note.tick >= bar).map(note => Number(note.lane)));
     const withinBar = group.findIndex(note => barStartAt(map, note.tick) !== bar);
@@ -143,7 +150,9 @@ export function shapeLaneFlow(notes: readonly ChartNote[], map: BpmMap, difficul
         const otherHand = fourKeyHand(prev) !== fourKeyHand(lane);
         if (otherHand) alternations++;
         if (i < begin) continue;
-        cost += [2.6, 0, 0.45, 1.05][Math.abs(lane - prev)]! + 0.025 * uses[lane]!;
+        const repeatsSound = lane === prev && repeat[i - begin];
+        const delta = Math.abs(lane - prev);
+        cost += (repeatsSound ? -2.6 : movementCosts[delta]!) + 0.025 * uses[lane]!;
         if (!otherHand && i >= 2 && fourKeyHand(sequence[i - 2]!) === fourKeyHand(lane)) cost += 1.7;
         if (i >= 3) {
           const cycle = fourLaneCycle(sequence.slice(i - 3, i + 1));
@@ -175,16 +184,37 @@ export function shapeLaneFlow(notes: readonly ChartNote[], map: BpmMap, difficul
         if (motif.length < group.length) continue;
         for (const mirror of [false, true]) {
           const lanes = motif.slice(0, group.length).map(lane => mirror ? 3 - lane : lane);
-          const cost = score(lanes) + fit + fatigue + random.random() * 0.18;
-          if (cost <= baselineCost) choices.push({ lanes, family, cost });
+          const motifCost = fit + fatigue + random.random() * 0.18;
+          const add = (variant: number[]) => {
+            const cost = score(variant) + motifCost;
+            if (cost <= baselineCost) choices.push({ lanes: variant, family, cost });
+          };
+          add(lanes);
+          for (let i = 0; i < lanes.length; i++) {
+            if (!repeat[i]) continue;
+            const previous = i ? lanes[i - 1]! : Number(notes[start - 1]!.lane);
+            const pair = [...lanes];
+            pair[i] = previous;
+            add(pair);
+            if (repeat[i + 1]) {
+              const triple = [...pair];
+              triple[i + 1] = previous;
+              add(triple);
+            }
+          }
         }
       }
     }
+    const boundary = notes.slice(Math.max(0, start - 3), start).map((note, i, left) =>
+      singleTaps[start - left.length + i] ? Number(note.lane) : -1);
     const setLanes = (lanes: readonly number[]) => group.forEach((note, i) => { note.lane = lanes[i]!; });
     const chosen = choices.sort((a, b) => a.cost - b.cost).find(({ lanes }) => {
       const key = lanes.join('');
       if (seen.has(key)) return false;
       seen.add(key);
+      const sequence = [...boundary, ...lanes];
+      if (shapeRepeats && sequence.some((lane, i) => i >= 3 && i >= boundary.length &&
+          sequence.slice(i - 3, i).every(previous => previous === lane))) return false;
       setLanes(lanes);
       return accept(first.tick, last.tick);
     });

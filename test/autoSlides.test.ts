@@ -41,6 +41,79 @@ function fixture(notes: ChartNote[], difficulty = 'HARD') {
 }
 
 describe('automatic slide postprocessing', () => {
+  function alternatingFixture(difficulty: string, lanes: number[], bpm = 100, gap = 960, extras: ChartNote[] = []) {
+    const taps = lanes.map((lane, i) => tap(i + 1, 3840 + i * gap, lane));
+    const input = [...taps, ...extras, ...pad()].sort((a, b) => a.tick - b.tick || Number(a.lane) - Number(b.lane));
+    const { chart, source } = fixture(input, difficulty);
+    chart.timing.bpm_map[0]!.bpm = bpm;
+    const map = new BpmMap(chart.timing.bpm_map);
+    for (const note of [...taps, ...extras]) source.set(note.tick, {
+      time_ms: map.tickToMs(note.tick), strength: 0.75, band: 'mid', duration_ms: 70, roles: harmonic,
+    });
+    const go = (repeats: RepeatSpan[] = []) =>
+      addAutomaticSlides(chart, map, source, thumbRules(difficulty), { sections: [], repeats });
+    return { chart, input, source, map, go };
+  }
+
+  it('uses every original tap as a head or checkpoint at the same time and lane', () => {
+    const { chart, input, go } = alternatingFixture('HARD', [0, 1, 0]);
+    const result = go();
+    expect(result.notes).toEqual([{ ...input[0], type: 'hold', length_tick: 2160, slide_points: [
+      { lane: 1, offset_tick: 960, shape: 'slant' }, { lane: 0, offset_tick: 1920, shape: 'slant' },
+    ] }, ...input.slice(3)]);
+    expect(result.stats).toMatchObject({ alternating_tap_slides: 1, alternating_taps_converted: 3 });
+    expect(result.omitted).toEqual([]);
+    expect(validateIssues({ ...chart, difficulties: [{ ...chart.difficulties[0]!, notes: result.notes }] })).toEqual([]);
+    expect(chart.difficulties[0]!.notes).toEqual(input);
+  });
+
+  it('keeps the original taps when the quarter-beat tail or a checkpoint gap is too short', () => {
+    for (const [bpm, gap] of [[162, 960], [120, 480], [125, 960]] as const) {
+      const { input, go } = alternatingFixture('GLIITCH', [1, 2, 1], bpm, gap);
+      expect(go().notes).toEqual(input);
+    }
+  });
+
+  it('allows cross-hand paths only on GLIITCH and validates S8 overlap', () => {
+    const hard = alternatingFixture('HARD', [1, 2, 1]);
+    expect(hard.go().notes).toEqual(hard.input);
+    const glitch = alternatingFixture('GLIITCH', [1, 2, 1]);
+    expect(glitch.go().notes[0]?.slide_points?.map(point => point.lane)).toEqual([2, 1]);
+    const opposite = tap(99, 4320, 3);
+    const safe = alternatingFixture('GLIITCH', [0, 1, 0], 100, 960, [opposite]);
+    expect(safe.go().notes[0]?.slide_points).toHaveLength(2);
+    expect(safe.go().notes).toContain(opposite);
+    const blocked = alternatingFixture('GLIITCH', [1, 2, 1], 100, 960, [tap(99, 4320, 0)]);
+    blocked.source.set(4320, { ...blocked.source.get(4320)!, roles: vocal });
+    expect(blocked.go().notes).toEqual(blocked.input);
+  });
+
+  it('keeps repeat shapes together and rolls both back when a copy is blocked', () => {
+    const second = [tap(91, 19200, 0), tap(92, 20160, 1), tap(93, 21120, 0)];
+    const repeat = { source: 3840, start: 19200, end: 23040, occurrence: 2, similarity: 0.98 };
+    const clean = alternatingFixture('HARD', [0, 1, 0], 100, 960, second);
+    expect(clean.go([repeat]).stats).toMatchObject({ alternating_tap_slides: 2, alternating_taps_converted: 6 });
+    const blocked = alternatingFixture('HARD', [0, 1, 0], 100, 960, [...second, tap(94, 21600, 0)]);
+    expect(blocked.go([repeat]).notes).toEqual(blocked.input);
+    const incomplete = alternatingFixture('HARD', [0, 1, 0], 100, 960, second.slice(1));
+    expect(incomplete.go([repeat]).notes).toEqual(incomplete.input);
+  });
+
+  it('pairs a six-tap staircase with its mirror and preserves each original input in playback', () => {
+    const lanes = [0, 1, 2, 3, 2, 1];
+    const mirror = lanes.map((lane, i) => tap(90 + i, 19200 + 960 * i, 3 - lane));
+    const { chart, input, go } = alternatingFixture('GLIITCH', lanes, 100, 960, mirror);
+    const repeat = { source: 3840, start: 19200, end: 26880, occurrence: 2, similarity: 0.8 };
+    const result = go([repeat]);
+    expect(result.stats).toMatchObject({ alternating_tap_slides: 2, alternating_taps_converted: 12,
+      checkpoints: 10, mirrored_repeats: 1 });
+    expect(result.notes.length + result.stats.checkpoints).toBe(input.length);
+    const out = { ...chart, difficulties: [{ ...chart.difficulties[0]!, notes: result.notes }] };
+    expect(validateIssues(out)).toEqual([]);
+    const played = toPlayChart(exportUnity(out), 'GLIITCH');
+    expect(simulateAllPerfect(played.notes, ruleDifficulty('GLIITCH'), GAME_CONFIG, 100))
+      .toMatchObject({ cleared: true, missCount: 0 });
+  });
   it('makes a same-hand two-checkpoint slide from one sustained sound without a second hold', () => {
     const input = [tap(1, 3840, 0), ...pad()];
     const { chart, map, source } = fixture(input);
@@ -265,7 +338,10 @@ describe('automatic slide postprocessing', () => {
     expect(first.time_ms + first.sustain_ms_role!).toBeCloseTo(second.time_ms, 0);
     expect(first.time_ms + first.sustain_ms_continuous!).toBeGreaterThan(second.time_ms + 35);
     const generated = generateChart(found, { difficulty: 'GLIITCH' });
-    expect(generated.stats.slides).toMatchObject({ slides: 3, checkpoints: 3, mirrored_repeats: 0 });
+    const slideStarts = generated.notes.filter(note => note.slide_points?.length).map(note => note.tick);
+    expect(slideStarts).toEqual(expect.arrayContaining([4800, 20160, 35520]));
+    expect(generated.stats.slides).toMatchObject({ slides: slideStarts.length, checkpoints: slideStarts.length,
+      mirrored_repeats: 0, alternating_tap_slides: 0 });
     expect(generated.validation).toMatchObject({ error_count: 0, warning_count: 0 });
     const disconnected = samples.slice();
     disconnected.fill(0, Math.round(3400 * sr / 1000), Math.round(3500 * sr / 1000));

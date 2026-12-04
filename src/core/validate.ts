@@ -22,7 +22,7 @@ import {
   occupies,
 } from './schema.ts';
 import type { ChartNote, ChartV2, Difficulty } from './schema.ts';
-import { checkSlideOverlaps, hasSlidePoints, readEditSlidePoints, SLIDE_WINDOW_MS, toUnitySlidePoints } from './slidePoints.ts';
+import { checkSlideOverlaps, hasSlidePoints, readEditSlidePoints, SLIDE_HEAD_GAP_MS, SLIDE_WINDOW_MS, toUnitySlidePoints } from './slidePoints.ts';
 import type { TimedSlidePoint } from './slidePoints.ts';
 import { BpmMap } from './timing.ts';
 import { fmt } from './util.ts';
@@ -194,7 +194,7 @@ function validateDifficulty(diff: Difficulty, bpmMap: BpmMap | null, offset: num
         slideTimes.set(n, converted.map(({ time_ms, lane, shape }) => ({ timeMs: time_ms, lane, shape })));
         let previous = toMs(n.tick);
         converted.forEach(({ time_ms }, index) => {
-          const limit = index === 0 ? 260 : 2 * SLIDE_WINDOW_MS;
+          const limit = index === 0 ? SLIDE_HEAD_GAP_MS : 2 * SLIDE_WINDOW_MS;
           if (time_ms - previous <= limit) {
             add(WARNING, 'slide_window', `롱노트 #${nid}: 경유점 ${index + 1}까지 간격이 ${limit}ms 이하라 전환 창이 겹칠 수 있습니다.`, [nid]);
           }
