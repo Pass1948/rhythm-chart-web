@@ -40,6 +40,73 @@ function fixture(notes: ChartNote[], difficulty = 'HARD') {
 }
 
 describe('automatic slide postprocessing', () => {
+  it('makes a same-hand two-checkpoint slide from one sustained sound without a second hold', () => {
+    const input = [tap(1, 3840, 0), ...pad()];
+    const { chart, map, source } = fixture(input);
+    source.set(3840, { time_ms: 2000, strength: 0.7, band: 'mid',
+      duration_ms: 50, sustain_ms_role: 1250, roles: harmonic });
+    const result = addAutomaticSlides(chart, map, source, thumbRules('HARD'), undefined,
+      { endTick: 76_800, rests: [], holdPercent: 9 });
+    expect(result.notes[0]).toEqual({ ...input[0], type: 'hold', length_tick: 2400, slide_points: [
+      { lane: 1, offset_tick: 960, shape: 'slant' }, { lane: 0, offset_tick: 1920, shape: 'slant' },
+    ] });
+    expect(result.notes.slice(1)).toEqual(input.slice(1));
+    expect(chart.difficulties[0]!.notes).toEqual(input);
+  });
+
+  it('uses a weak secondary tap as a slant checkpoint and preserves the original when a strong tap blocks the path', () => {
+    const input = [hold(1, 3840, 0), tap(2, 4800, 1), ...pad()];
+    const { chart, map, source } = fixture(input);
+    const secondary: Candidate = { time_ms: 2500, strength: 0.45, band: 'low',
+      duration_ms: 100, sustain_ms_role: 100, roles: { perc: 0.9, harm: 0.2, vocal: 0.1 } };
+    source.set(4800, secondary);
+    const generate = (holdPercent = 9) => addAutomaticSlides(chart, map, source, thumbRules('HARD'), undefined,
+      { endTick: 76_800, rests: [], holdPercent });
+    expect(generate(0).notes).toEqual(input);
+    const generated = generate();
+    expect(generated.notes[0]?.slide_points).toEqual([{ lane: 1, offset_tick: 960, shape: 'slant' }]);
+    expect(generated.notes.slice(1)).toEqual(input.slice(2));
+    input.splice(1, 0, tap(99, 4320, 3));
+    source.set(4320, { ...secondary, time_ms: 2250, strength: 0.8 });
+    expect(generate().notes).toEqual(input);
+  });
+
+  it('keeps a strong onset playable as a rect checkpoint when replacing the chord inside a HARD slide', () => {
+    const input = [tap(1, 3840, 0), tap(2, 4800, 1), tap(3, 4800, 3), ...pad()];
+    const { chart, map, source } = fixture(input);
+    source.set(3840, { time_ms: 2000, strength: 0.7, band: 'mid',
+      duration_ms: 50, sustain_ms_role: 850, roles: harmonic });
+    source.set(4800, { time_ms: 2500, strength: 0.85, band: 'low',
+      duration_ms: 50, sustain_ms_role: 100, roles: { perc: 0.9, harm: 0.2, vocal: 0.1 } });
+    const result = addAutomaticSlides(chart, map, source, thumbRules('HARD'), undefined,
+      { endTick: 76_800, rests: [], holdPercent: 9 });
+    expect(result.notes[0]?.slide_points).toEqual([{ lane: 1, offset_tick: 960, shape: 'rect' }]);
+    expect(result.notes.slice(1)).toEqual(input.slice(3));
+  });
+
+  it('restores the original notes when the release interval fails editor validation', () => {
+    const input = [tap(1, 3840, 0), tap(2, 4800, 1), tap(3, 5520, 1), ...pad()];
+    const { chart, map, source } = fixture(input);
+    source.set(3840, { time_ms: 2000, strength: 0.7, band: 'mid',
+      duration_ms: 50, sustain_ms_role: 760, roles: harmonic });
+    source.set(4800, { time_ms: 2500, strength: 0.5, band: 'low',
+      duration_ms: 50, sustain_ms_role: 100, roles: { perc: 0.9, harm: 0.2, vocal: 0.1 } });
+    const result = addAutomaticSlides(chart, map, source, thumbRules('HARD'), undefined,
+      { endTick: 76_800, rests: [], holdPercent: 9 });
+    expect(result.notes).toEqual(input);
+    expect(result.omitted).toEqual([]);
+  });
+
+  it('mirrors the same sustained slide on an equally supported repeat', () => {
+    const input = [hold(1, 3840, 0), hold(2, 19_200, 0), ...pad()];
+    const { chart, map, source } = fixture(input);
+    const result = addAutomaticSlides(chart, map, source, thumbRules('HARD'), {
+      sections: [], repeats: [{ source: 3840, start: 19_200, end: 26_880, occurrence: 2 }],
+    }, { endTick: 76_800, rests: [], holdPercent: 9 });
+    expect(result.notes.slice(0, 2).map(note => [note.lane, note.slide_points?.[0]?.lane])).toEqual([[0, 1], [3, 2]]);
+    expect(result.stats).toMatchObject({ sustained_slides: 2, mirrored_repeats: 1 });
+  });
+
   it('connects sustained adjacent holds at the original onset and exports the existing slide format', () => {
     const original = [hold(1, 3840, 0), hold(2, 5280, 1), ...pad()];
     const { chart, generate } = fixture(original);
