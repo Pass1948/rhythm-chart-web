@@ -181,12 +181,14 @@ export function generateChart(analysis:AnalysisResult, options:GenerateOptions={
   const notes = automatic?.notes ?? assigned;
   chart.difficulties[0]!.notes = notes;
   const omitted = new Set(automatic?.omitted.map(note => note.tick));
+  const absorbed = new Set(automatic?.stats.absorption_slides.flatMap(slide => slide.absorbed_taps.map(tap => tap.note_id)));
   const stats=typeStats(notes), kept=new Set(assigned.filter(note => !omitted.has(note.tick)).map(n=>n.tick));
   for (const note of automatic?.omitted ?? []) {
     const { tick, id } = note;
-    const code = 'slide_secondary_tap';
+    const isAbsorbed = absorbed.has(id);
+    const code = isAbsorbed ? 'slide_absorbed_tap' : 'slide_secondary_tap';
     changeReasons.push({ change_index: changes.length, tick, stage: 'rules', code, note_id: id });
-    changes.push({ tick, action: '슬라이드 지속 구간에서 보조 단타 제외' });
+    changes.push({ tick, action: isAbsorbed ? '교대 단타를 슬라이드에 흡수' : '슬라이드 지속 구간에서 보조 단타 제외' });
     recordReason(reasons.rules, tick, code);
   }
   if (automatic) stats.slides = automatic.stats;

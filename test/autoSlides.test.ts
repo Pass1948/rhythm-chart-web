@@ -114,6 +114,66 @@ describe('automatic slide postprocessing', () => {
     expect(simulateAllPerfect(played.notes, ruleDifficulty('GLIITCH'), GAME_CONFIG, 100))
       .toMatchObject({ cleared: true, missCount: 0 });
   });
+
+  it('absorbs dense matching taps and keeps the strong grid attacks at their original lanes', () => {
+    const { chart, input, go, map, source } = alternatingFixture('GLIITCH', [2, 1, 0, 1, 2, 1, 0, 1, 2], 162, 480);
+    const run = input.slice(0, 9);
+    run.forEach(({ tick }, i) => source.set(tick, { ...source.get(tick)!, strength: i % 2 ? 0.4 : 0.9 }));
+    const result = go();
+    const slide = result.notes[0]!;
+    expect(slide.type).toBe('hold');
+    expect(slide.slide_points?.slice(0, 3).map(p => [p.lane, p.offset_tick]))
+      .toEqual([[0, 960], [2, 1920], [0, 2880]]);
+    expect(slide.tick + slide.length_tick!).toBe(run.at(-1)!.tick);
+    const points = slide.slide_points!.map(p => slide.tick + p.offset_tick);
+    expect(map.tickToMs(slide.tick + slide.length_tick!) - map.tickToMs(points.at(-1)!)).toBeGreaterThanOrEqual(200);
+    const absorbed = run.filter(note => note.tick !== slide.tick && !points.includes(note.tick));
+    expect(absorbed).toHaveLength(5);
+    expect(result.omitted).toEqual(absorbed);
+    expect(result.stats.absorption_slides).toEqual([{
+      note_id: slide.id, tick: slide.tick,
+      absorbed_taps: absorbed.map(note => ({ note_id: note.id, tick: note.tick, lane: note.lane })),
+    }]);
+    expect(result.notes.slice(1)).toEqual(input.slice(9));
+    expect(chart.difficulties[0]!.notes).toEqual(input);
+    expect(validateIssues({ ...chart, difficulties: [{ ...chart.difficulties[0]!, notes: result.notes }] })).toEqual([]);
+  });
+
+  it('keeps both copies of a dense run if one copy has an intervening attack from a different role', () => {
+    const lanes = [2, 1, 0, 1, 2, 1, 0, 1, 2];
+    const repeats = [{ source: 3840, start: 19200, end: 24480, occurrence: 2, similarity: 0.8 }];
+    const mirror = lanes.map((lane, i) => tap(90 + i, 19200 + 480 * i, 3 - lane));
+    const clean = alternatingFixture('GLIITCH', lanes, 162, 480, mirror);
+    expect(clean.go(repeats).stats.absorption_slides).toHaveLength(2);
+    const blocked = alternatingFixture('GLIITCH', lanes, 162, 480, mirror);
+    for (const { tick } of mirror.filter((_, i) => i % 3 === 1)) {
+      blocked.source.set(tick, { ...blocked.source.get(tick)!, roles: vocal });
+    }
+    expect(blocked.go(repeats).notes).toEqual(blocked.input);
+  });
+
+  it('preserves a dense run at HARD and when GLIITCH cannot release before an external note', () => {
+    const hard = alternatingFixture('HARD', [0, 1, 0, 1], 162, 480);
+    expect(hard.go().notes).toEqual(hard.input);
+    const blocked = alternatingFixture('GLIITCH', [2, 1, 0, 1], 162, 480, [tap(50, 5520, 0)]);
+    blocked.source.set(5520, { ...blocked.source.get(5520)!, roles: vocal });
+    expect(blocked.go().notes).toEqual(blocked.input);
+  });
+
+  it('extends the tail only to the first usable grid position and keeps an S8 tap on the other hand', () => {
+    const short = alternatingFixture('GLIITCH', [2, 1, 0, 1], 162, 480);
+    const slide = short.go().notes[0]!;
+    expect(slide.slide_points?.map(p => [p.lane, p.offset_tick])).toEqual([[0, 960]]);
+    expect(slide.length_tick).toBe(1680);
+    const opposite = tap(99, 4560, 3);
+    const safe = alternatingFixture('GLIITCH', [0, 1, 0, 1, 0, 1], 162, 480, [opposite]);
+    safe.source.set(opposite.tick, { ...safe.source.get(opposite.tick)!, roles: vocal });
+    const result = safe.go();
+    expect(result.stats.absorption_slides).toHaveLength(1);
+    expect(result.notes).toContain(opposite);
+    expect(result.omitted).not.toContain(opposite);
+  });
+
   it('makes a same-hand two-checkpoint slide from one sustained sound without a second hold', () => {
     const input = [tap(1, 3840, 0), ...pad()];
     const { chart, map, source } = fixture(input);

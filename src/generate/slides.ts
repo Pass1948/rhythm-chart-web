@@ -4,7 +4,7 @@ import { fourKeyHand, noteEndTick, ticksPerBar } from '../core/schema.ts';
 import type { ChartNote, ChartV2, SlidePoint } from '../core/schema.ts';
 import { isSlideLane, readEditSlidePoints, SLIDE_HEAD_GAP_MS, SLIDE_WINDOW_MS, toUnitySlidePoints } from '../core/slidePoints.ts';
 import type { TimedSlidePoint } from '../core/slidePoints.ts';
-import type { BpmMap } from '../core/timing.ts';
+import { GridMap, type BpmMap } from '../core/timing.ts';
 import { pyRound } from '../core/util.ts';
 import { validateIssues } from '../core/validate.ts';
 import { ONSET_WINDOW_MS } from './evidence.ts';
@@ -12,11 +12,13 @@ import { repeatedTapIssues } from './patterns.ts';
 import { generationDifficultyKey, thumbIssues } from './rules.ts';
 import type { ThumbRules } from './rules.ts';
 import { CLOSE_REPEAT_SIMILARITY, type RepeatSpan } from './structure.ts';
+import { absorptionDrafts } from './tapAbsorption.ts';
 
 const RECT_STRENGTH = 0.8;
 const MAX_HOLD_HEADS = 4;
 const MAX_TAP_HEADS = 6;
 const SECTION_LIMIT = 2;
+const ABSORPTION_SONG_LIMIT = 2;
 const SECONDARY_TAP_STRENGTH = 0.6;
 const MAX_OMITTED_SECONDARY_TAPS = 4;
 
@@ -28,6 +30,11 @@ export interface AutomaticSlideStats {
   sustained_slides: number;
   alternating_tap_slides: number;
   alternating_taps_converted: number;
+  absorption_slides: {
+    note_id: number;
+    tick: number;
+    absorbed_taps: { note_id: number; tick: number; lane: ChartNote['lane'] }[];
+  }[];
 }
 
 type Lane = SlidePoint['lane'];
@@ -38,6 +45,7 @@ type Draft = {
   note: ChartNote & { slide_points: SlidePoint[] };
   omittedTaps?: ChartNote[];
   fromAlternatingTaps?: true;
+  absorbedTaps?: ChartNote[];
 };
 type RepeatDraft = { span: RepeatSpan; draft: Draft; flip: number };
 type SlideLimits = { endTick: number; rests: readonly { start: number; end: number }[]; holdPercent?: number };
@@ -86,7 +94,7 @@ export function addAutomaticSlides(
   const diff = chart.difficulties[0]!;
   let notes = diff.notes;
   const stats: AutomaticSlideStats = { eligible_groups: 0, slides: 0, checkpoints: 0, mirrored_repeats: 0,
-    sustained_slides: 0, alternating_tap_slides: 0, alternating_taps_converted: 0 };
+    sustained_slides: 0, alternating_tap_slides: 0, alternating_taps_converted: 0, absorption_slides: [] };
   const omitted: ChartNote[] = [];
   const difficulty = generationDifficultyKey(diff.name);
   const glitch = difficulty === 'GLIITCH';
@@ -204,6 +212,7 @@ export function addAutomaticSlides(
   let baseline: Set<string> | undefined;
   const accept = (batch: readonly { draft: Draft; flip: number }[]): boolean => {
     if (stats.slides + batch.length > songLimit) return false;
+    if (stats.absorption_slides.length + batch.filter(({ draft }) => draft.absorbedTaps).length > ABSORPTION_SONG_LIMIT) return false;
     let proposed = notes;
     const additions = new Map<number, number>();
     const replaced = new Set<number>();
@@ -216,7 +225,8 @@ export function addAutomaticSlides(
       proposed = proposed.map(note => note.id === draft.note.id ? draft.note : note)
         .filter(note => note.id === draft.note.id || !ids.has(note.id))
         .sort((a, b) => a.tick - b.tick || Number(a.lane) - Number(b.lane));
-      if ((draft.omittedTaps || (draft.fromAlternatingTaps && limits?.holdPercent !== undefined)) &&
+      const fromTaps = draft.fromAlternatingTaps || draft.absorbedTaps;
+      if ((draft.omittedTaps || (fromTaps && limits?.holdPercent !== undefined)) &&
           proposed.filter(note => note.type === 'hold').length > proposed.length * holdPercent / 100) return false;
       if (glitch) {
         originalJackIssues ??= new Set(jackIssues([...diff.notes].sort((a, b) => a.tick - b.tick)).map(jackKey));
@@ -243,6 +253,11 @@ export function addAutomaticSlides(
       if (draft.omittedTaps) {
         stats.sustained_slides++;
         omitted.push(...draft.omittedTaps);
+      }
+      if (draft.absorbedTaps) {
+        omitted.push(...draft.absorbedTaps);
+        stats.absorption_slides.push({ note_id: draft.note.id, tick: draft.note.tick,
+          absorbed_taps: draft.absorbedTaps.map(note => ({ note_id: note.id, tick: note.tick, lane: note.lane })) });
       }
     }
     return true;
@@ -427,25 +442,50 @@ export function addAutomaticSlides(
       }
     }
   }
-  const tapProposals = [...tapDrafts.values()].flat()
-    .sort((a, b) => b.replaced.length - a.replaced.length || a.note.tick - b.note.tick);
-  for (const draft of tapProposals) {
-    if (stats.slides >= songLimit) break;
-    const tick = draft.note.tick;
-    // A repeated tap phrase only changes if every copy admits the same or mirrored path.
-    if (repeats.some(span => inSpan(tick, span.start, span.end))) continue;
-    const required = repeats.filter(span => inSpan(tick, span.source, sourceEnd(span)));
-    const copies = required.flatMap(span => {
-      if (noteEndTick(draft.note) > sourceEnd(span)) return [];
-      const targets = tapDrafts.get(tick + span.start - span.source) ?? [];
-      for (const target of targets) {
-        const flip = Number(draft.note.lane) ^ Number(target.note.lane);
-        if ((flip === 0 || flip === 3) && ((span.similarity ?? 0) < CLOSE_REPEAT_SIMILARITY || flip === 0) &&
-            noteEndTick(target.note) <= span.end && sameShape(draft, target, flip)) return [{ draft: target, flip }];
-      }
-      return [];
-    });
-    if (copies.length === required.length) accept([{ draft, flip: 0 }, ...copies]);
+  const acceptTapDrafts = (proposals: readonly Draft[], byTick: ReadonlyMap<number, Draft[]>) => {
+    for (const draft of proposals) {
+      if (stats.slides >= songLimit || (draft.absorbedTaps && stats.absorption_slides.length >= ABSORPTION_SONG_LIMIT)) break;
+      const tick = draft.note.tick;
+      // A repeated tap phrase only changes if every copy admits the same or mirrored path.
+      if (repeats.some(span => inSpan(tick, span.start, span.end))) continue;
+      const required = repeats.filter(span => inSpan(tick, span.source, sourceEnd(span)));
+      const copies = required.flatMap(span => {
+        if (noteEndTick(draft.note) > sourceEnd(span)) return [];
+        const targets = byTick.get(tick + span.start - span.source) ?? [];
+        for (const target of targets) {
+          const flip = Number(draft.note.lane) ^ Number(target.note.lane);
+          if ((flip === 0 || flip === 3) && ((span.similarity ?? 0) < CLOSE_REPEAT_SIMILARITY || flip === 0) &&
+              noteEndTick(target.note) <= span.end && sameShape(draft, target, flip)) return [{ draft: target, flip }];
+        }
+        return [];
+      });
+      if (copies.length === required.length) accept([{ draft, flip: 0 }, ...copies]);
+    }
+  };
+  acceptTapDrafts([...tapDrafts.values()].flat()
+    .sort((a, b) => b.replaced.length - a.replaced.length || a.note.tick - b.note.tick), tapDrafts);
+  if (glitch && stats.slides < songLimit) {
+    const grid = new GridMap(chart.timing.grid_map, beat);
+    const repeatBoundaries = [...new Set(repeats.flatMap(span => [span.source, sourceEnd(span), span.start, span.end]))];
+    const absorption = absorptionDrafts(tracks, map, grid,
+      note => onsetTaps.get(note.tick) === note && !used.has(note.id) ? tapEvidence(note) : undefined,
+      sectionKey, draft => {
+        const start = draft.note.tick, tail = noteEndTick(draft.note);
+        return fitsRange(start, tail) && !repeatBoundaries.some(tick => start < tick && tick < tail) &&
+          releaseWindowIsClear(notes, draft, glitch, beat);
+      });
+    absorption.sort((a, b) => b.score - a.score || a.note.tick - b.note.tick);
+    const byTick = new Map<number, Draft[]>();
+    const unique: Draft[] = [];
+    for (const draft of absorption) {
+      const sameHead = byTick.get(draft.note.tick) ?? [];
+      if (sameHead.some(prior => sameShape(prior, draft, 0) && prior.replaced.length === draft.replaced.length &&
+          prior.replaced.every((note, i) => note === draft.replaced[i]))) continue;
+      sameHead.push(draft);
+      byTick.set(draft.note.tick, sameHead);
+      unique.push(draft);
+    }
+    acceptTapDrafts(unique, byTick);
   }
   return { notes, stats, omitted };
 }
