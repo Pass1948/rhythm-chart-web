@@ -5,7 +5,7 @@ import type { ChartNote, ChartV2, Difficulty } from '../core/schema.ts';
 import { BpmMap, chartMs } from '../core/timing.ts';
 import { validateIssues } from '../core/validate.ts';
 import { generationDifficultyKey } from './rules.ts';
-import { tapTrills } from './patterns.ts';
+import { fourLaneCycle, tapTrills } from './patterns.ts';
 import { ONSET_STRENGTH, ONSET_WINDOW_MS, TIME_EPSILON_MS } from './evidence.ts';
 
 export interface ChartMetricsOptions {
@@ -61,6 +61,86 @@ export function chartMetrics(chart: ChartV2, analysis?: AnalysisResult, opts: Ch
     m9: ruleViolations(chart, difficulty, notes, bars, candidates, map, editorOffset),
     m10: gridDistribution(bars, map.resolution, notes.length),
     m11: densitySpike(bars, notes.length, missing),
+    ...laneFlowMetrics(notes),
+  };
+}
+
+function laneFlowMetrics(notes: readonly ChartNote[]) {
+  const cycles = new Map<string, number>();
+  const fourGrams = new Map<string, number>();
+  const eightGrams = new Set<string>();
+  const jumps = [0, 0, 0, 0];
+  const patterns = { staircase: 0, trill: 0, jack: 0, alternatingRoll: 0, symmetric: 0, turn: 0, other: 0 };
+  const history: number[] = [];
+  let windowCount = 0;
+  let eightGramCount = 0;
+  let permutationCount = 0;
+  let transitionCount = 0;
+  let alternatingCount = 0;
+  let handRun = 0;
+  let longestSameHandRun = 0;
+  for (const [i, { tick, lane }] of notes.entries()) {
+    // Simultaneous and legacy burst heads have no single lane to put in a sequence.
+    if (typeof lane !== 'number' || !Number.isInteger(lane) || lane < 0 || lane > 3 ||
+        notes[i - 1]?.tick === tick || notes[i + 1]?.tick === tick) {
+      history.length = 0;
+      handRun = 0;
+      continue;
+    }
+    const previous = history.at(-1);
+    if (previous !== undefined) {
+      jumps[Math.abs(lane - previous)]!++;
+      transitionCount++;
+      if (fourKeyHand(lane) !== fourKeyHand(previous)) {
+        alternatingCount++;
+        handRun = 0;
+      }
+    }
+    longestSameHandRun = Math.max(longestSameHandRun, ++handRun);
+    history.push(lane);
+    if (history.length === 8) {
+      eightGrams.add(history.join(''));
+      eightGramCount++;
+      history.shift();
+    }
+    if (history.length < 4) continue;
+    windowCount++;
+    const window = history.slice(-4);
+    const gram = window.join('');
+    fourGrams.set(gram, (fourGrams.get(gram) ?? 0) + 1);
+    const cycle = fourLaneCycle(window);
+    if (cycle) {
+      cycles.set(cycle, (cycles.get(cycle) ?? 0) + 1);
+      permutationCount++;
+    }
+    const [a, b, c, d] = window as [number, number, number, number];
+    const step = b - a;
+    if (Math.abs(step) === 1 && c - b === step && d - c === step) patterns.staircase++;
+    else if (a === c && b === d && a !== b) patterns.trill++;
+    else if (a === b || b === c || c === d) patterns.jack++;
+    else if (cycle && fourKeyHand(a) === fourKeyHand(c)) patterns.alternatingRoll++;
+    else if (a + d === 3 && b + c === 3) patterns.symmetric++;
+    else if (!cycle) patterns.turn++;
+    else patterns.other++;
+  }
+  const [cycle = null, count = 0] = [...cycles].sort(([a, x], [b, y]) => y - x || a.localeCompare(b))[0] ?? [];
+  const ratio = (count: number, total: number) => total ? count / total : null;
+  const distribution = [...fourGrams.values()].sort((a, b) => b - a).map(count => count / windowCount);
+  const topShare = (n: number) => distribution.slice(0, n).reduce((sum, value) => sum + value, 0);
+  return {
+    m12: { value: ratio(permutationCount, windowCount), details: { windowCount, permutationCount } },
+    m13: { value: ratio(count, windowCount), details: { windowCount, cycle, count } },
+    m14: { value: ratio(alternatingCount, transitionCount), details: { transitionCount, alternatingCount,
+      sameLaneCount: jumps[0]!, sameHandOtherLaneCount: transitionCount - alternatingCount - jumps[0]!, longestSameHandRun } },
+    m15: { value: transitionCount ? jumps.map(count => count / transitionCount) : null,
+      details: { transitionCount, counts: jumps } },
+    m16: { value: windowCount ? Object.fromEntries(Object.entries(patterns).map(([name, count]) =>
+      [name, count / windowCount])) : null, details: { windowCount, counts: patterns } },
+    m17: { value: windowCount ? {
+      entropyBits: distribution.reduce((sum, p) => sum - p * Math.log2(p), 0),
+      topShares: { 1: topShare(1), 4: topShare(4), 10: topShare(10) },
+      uniqueEightGramRatio: ratio(eightGrams.size, eightGramCount),
+    } : null, details: { windowCount, eightGramCount } },
   };
 }
 

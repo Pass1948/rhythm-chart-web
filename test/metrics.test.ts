@@ -3,6 +3,7 @@ import type { Candidate } from '../src/analysis/types.ts';
 import { makeNote, newChart } from '../src/core/schema.ts';
 import type { ChartNote } from '../src/core/schema.ts';
 import { chartMetrics } from '../src/generate/metrics.ts';
+import { fourLaneCycle } from '../src/generate/patterns.ts';
 import { makeAnalysis } from './synth04e.ts';
 
 function chart(notes: ChartNote[], difficulty = 'HARD', duration = 0, offset = 0) {
@@ -250,4 +251,52 @@ test('selects one difficulty without mutating the chart or analysis', () => {
   expect(chartMetrics(data, source, { difficulty: 'HARD' })).toMatchObject({ difficulty: 'HARD', noteCount: 2 });
   expect(() => chartMetrics(data, source, { difficulty: 'NORMAL' })).toThrow('Chart difficulty not found');
   expect(JSON.stringify([data, source])).toBe(before);
+});
+
+test('M12–M16 measure chronological single heads and group rotations of a four-lane cycle', () => {
+  const lanes = [0, 2, 1, 3, 0, 2, 1] as const;
+  const notes = lanes.map((lane, i) => makeNote(i + 1, i === 4 ? 'hold' : 'tap', lane, i * 480, 480));
+  const result = chartMetrics(chart([
+    makeNote(9, 'tap', 0, 3840), makeNote(8, 'tap', 2, 3840),
+    makeNote(10, 'tap', 3, 4320), ...notes.reverse(),
+  ]));
+  expect(result.m12).toEqual({ value: 1, details: { windowCount: 4, permutationCount: 4 } });
+  expect(result.m13).toEqual({ value: 1, details: { windowCount: 4, cycle: '0213', count: 4 } });
+  expect(result.m14).toEqual({ value: 1, details: { transitionCount: 6, alternatingCount: 6,
+    sameLaneCount: 0, sameHandOtherLaneCount: 0, longestSameHandRun: 1 } });
+  expect(result.m15.details.counts).toEqual([0, 2, 3, 1]);
+  expect(result.m16.details.counts.alternatingRoll).toBe(4);
+  expect(result.m17.value).toEqual({ entropyBits: 2, topShares: { 1: 0.25, 4: 1, 10: 1 }, uniqueEightGramRatio: null });
+});
+
+test('M12–M16 account for stairs, trills, jacks and absent windows', () => {
+  const patterns = [[0, 1, 2, 3], [0, 2, 0, 2], [1, 1, 2, 3]] as const;
+  const data = chart(patterns.flatMap((lanes, group) => [
+    ...lanes.map((lane, i) => makeNote(group * 6 + i + 1, 'tap', lane, group * 3840 + i * 480)),
+    makeNote(group * 6 + 5, 'tap', 0, group * 3840 + 1920),
+    makeNote(group * 6 + 6, 'tap', 2, group * 3840 + 1920),
+  ]));
+  const result = chartMetrics(data);
+  expect(result.m12.value).toBe(1 / 3);
+  expect(result.m13).toEqual({ value: 1 / 3, details: { windowCount: 3, cycle: '0123', count: 1 } });
+  expect(result.m16.details.counts).toMatchObject({ staircase: 1, trill: 1, jack: 1 });
+  const empty = chartMetrics(chart([]));
+  expect([empty.m12.value, empty.m13.value, empty.m14.value, empty.m15.value, empty.m16.value])
+    .toEqual([null, null, null, null, null]);
+});
+
+test('M17 counts distinct eight-note windows without joining runs across a chord', () => {
+  const cycle = [0, 2, 1, 3] as const;
+  const notes = Array.from({ length: 12 }, (_, i) => makeNote(i + 1, 'tap', cycle[i % 4]!, i * 480));
+  const result = chartMetrics(chart([
+    ...notes, makeNote(13, 'tap', 2, 5760), makeNote(14, 'tap', 3, 5760), makeNote(15, 'tap', 0, 6240),
+  ]));
+  expect(result.m17.details).toEqual({ windowCount: 9, eightGramCount: 5 });
+  expect(result.m17.value?.uniqueEightGramRatio).toBe(4 / 5);
+});
+
+test('fourLaneCycle treats rotations of one direction as the same cycle', () => {
+  expect([[0, 2, 1, 3], [2, 1, 3, 0], [1, 3, 0, 2], [3, 0, 2, 1]].map(fourLaneCycle)).toEqual(['0213', '0213', '0213', '0213']);
+  expect(fourLaneCycle([3, 1, 2, 0])).toBe('0312');
+  expect([fourLaneCycle([0, 1, 0, 2]), fourLaneCycle([0, 1, 2])]).toEqual([undefined, undefined]);
 });

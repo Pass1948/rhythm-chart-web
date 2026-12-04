@@ -9,6 +9,7 @@ import { pyRound } from '../core/util.ts';
 import { candidateSustainMs } from '../analysis/candidateEvidence.ts';
 import { compareCandidatePriority, notePromotions, type MusicalEvidence } from './evidence.ts';
 import { reuseRepeatLanes } from './structure.ts';
+import { shapeLaneFlow } from './laneFlow.ts';
 
 function contextWindow(notes: readonly ChartNote[], map: BpmMap, firstTick: number, lastTick: number, radius: number,
   maxFillNotes: number) {
@@ -70,8 +71,8 @@ export function assignNotes(candidates:SnappedCandidate[], map:BpmMap, offset:nu
   const weightAtTick = structure?.weightAtTick;
   const weights = weightAtTick ? new Map(candidates.map(c => [c.tick, weightAtTick(c.tick)])) : undefined;
   const musicIssues = (list: readonly ChartNote[]) => musicalPatternIssues(list, source, map.resolution, opt.difficulty);
-  const placementIssues = (list: ChartNote[]) => {
-    const thumb = thumbIssues(list, map, offset, r);
+  const placementIssues = (list: ChartNote[], rules = r) => {
+    const thumb = thumbIssues(list, map, offset, rules);
     return evidence ? [...thumb, ...musicIssues(list)] : thumb;
   };
   const fillCheck = evidence ? (list: readonly ChartNote[]) => musicIssues(list).length === 0 : undefined;
@@ -94,7 +95,7 @@ export function assignNotes(candidates:SnappedCandidate[], map:BpmMap, offset:nu
     rankWithEighthGroups(ranks, chronological, alternate) : ranks;
   const tapsByTick = new Map<number, ChartNote>();
   const fillTicks = new Set<number>();
-  const placedFills: number[] = [];
+  const placedFills = new Map<number, SnappedCandidate[]>();
   const tapRadius = Math.max(3000,r.run*150+300,r.handGap,r.laneGap);
   const maxFillNotes = r.fill?.maxNotes ?? 0;
   let id=1;
@@ -110,7 +111,7 @@ export function assignNotes(candidates:SnappedCandidate[], map:BpmMap, offset:nu
           fillTicks.add(n.tick);
           notes.push(n);
         }
-        placedFills.push(c.tick);
+        placedFills.set(c.tick, fill);
         id += assigned.length;
         continue;
       }
@@ -163,6 +164,7 @@ export function assignNotes(candidates:SnappedCandidate[], map:BpmMap, offset:nu
     notes.push(n); id++;
   }
   notes.sort((a,b)=>a.tick-b.tick);
+  const placedFillStarts = [...placedFills.keys()];
   // Chords are appended to notes, so keep a sorted onset index for local checks.
   const onsets = patterned ? notes.slice() : [];
   const chordsByTick = new Map<number, ChartNote>();
@@ -212,7 +214,7 @@ export function assignNotes(candidates:SnappedCandidate[], map:BpmMap, offset:nu
     if (promotions && promotions.get(n.tick) !== 'hold') continue;
     const ms=map.tickToMs(n.tick);
     const next=notes.find(x=>x.tick>n.tick && Number(x.lane)<2===(Number(n.lane)<2));
-    const nextFill = placedFills.find(tick => tick > n.tick);
+    const nextFill = placedFillStarts.find(tick => tick > n.tick);
     const fillRest = nextFill === undefined ? Infinity : map.tickToMs(nextFill - map.resolution * r.fill!.restBeats);
     const c = source.get(n.tick)!;
     const sustain = candidateSustainMs(c);
@@ -269,6 +271,14 @@ export function assignNotes(candidates:SnappedCandidate[], map:BpmMap, offset:nu
     changes.push({tick:n.tick,action});
   }
   if (placementIssues(notes).length) throw new Error('생성 결과 규칙 검사 실패');
+  if (evidence) {
+    const originalLanes = notes.map(note => note.lane);
+    shapeLaneFlow(notes, map, opt.difficulty, source, placedFills, (first, last) => {
+      const local = contextWindow(notes, map, first, last, Math.max(tapRadius, radius), maxFillNotes);
+      return placementIssues(local, localRules).length === 0;
+    }, weights);
+    if (placementIssues(notes).length) notes.forEach((note, i) => { note.lane = originalLanes[i]!; });
+  }
   const repeatLanes = structure
     ? reuseRepeatLanes(notes, structure.repeats, opt.difficulty, proposed => !placementIssues(proposed).length)
     : { reused: 0, mirrored: 0, targetOnlyMirrors: 0 };

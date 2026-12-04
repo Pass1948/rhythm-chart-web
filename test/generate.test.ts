@@ -7,6 +7,7 @@ import type {GenerateOptions} from '../src/generate/index.ts';
 import type {AnalysisResult, Candidate, RoleScores} from '../src/analysis/types.ts';
 import {BpmMap} from '../src/core/timing.ts';
 import {makeAnalysis} from './synth04e.ts';
+import {chartMetrics} from '../src/generate/metrics.ts';
 const REF_DIR = resolve('log/ref_python/out');
 const manifestPath = resolve(REF_DIR, 'manifest.json');
 
@@ -156,4 +157,33 @@ it('노트 양·롱노트 양·동시 입력을 각각 조절한다', () => {
   expect(new Set(solo.map(n=>n.tick)).size).toBe(solo.length);
   expect(new Set(base.notes.map(n=>n.tick)).size).toBeLessThan(base.notes.length);
   expect(run({rule_overrides:{nps:2}}).notes.length).toBeLessThan(base.notes.length);
+});
+
+it('varies the lane flow of a steady run after a faster fill without losing supported attacks', () => {
+  const intro = [2000, 2125, 2250].map(time => scored(time));
+  const steady = Array.from({ length: 56 }, (_, i) => scored(4000 + i * 250, i % 4 < 2 ? perc : harm));
+  const input = makeAnalysis([...intro, ...steady], 120, 0, 20000);
+  const options = { difficulty: 'GLIITCH', four_key_simultaneous: 0, hold_percent: 0 };
+  const result = generateChart(input, options);
+  const metrics = chartMetrics(result.chart);
+  expect(result.notes.map(note => note.tick)).toEqual(input.candidates.map(candidate => candidate.time_ms * 960 / 500));
+  expect(metrics.m13.value).toBeLessThan(0.4);
+  expect(metrics.m14.value).toBeLessThan(0.85);
+  expect(metrics.m15.value!.slice(2).reduce((sum, value) => sum + value, 0)).toBeLessThan(0.65);
+  expect(result.validation.error_count).toBe(0);
+  expect(result.validation.warning_count).toBe(0);
+});
+
+it('keeps every difficulty valid and repeatable after lane flow shaping', () => {
+  const steady = Array.from({ length: 64 }, (_, i) => scored(2000 + i * 250, i % 4 < 2 ? perc : harm));
+  const input = makeAnalysis(steady, 120, 0, 20000);
+  for (const difficulty of ['EASY', 'NORMAL', 'HARD', 'GLIITCH']) {
+    const options = { difficulty, four_key_simultaneous: 0, hold_percent: 0 };
+    const first = generateChart(input, options);
+    const second = generateChart(input, options);
+    expect(second.notes).toEqual(first.notes);
+    expect(first.notes.every(note => Number.isInteger(note.lane) && Number(note.lane) >= 0 && Number(note.lane) <= 3)).toBe(true);
+    expect(first.validation.error_count).toBe(0);
+    expect(chartMetrics(first.chart).m13.value ?? 0).toBeLessThan(0.4);
+  }
 });

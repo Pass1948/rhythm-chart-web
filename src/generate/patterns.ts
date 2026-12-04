@@ -5,6 +5,13 @@ import type { BpmMap } from '../core/timing.ts';
 import presets from '../../config/presets.json';
 import { thumbIssues, type ThumbRules } from './rules.ts';
 
+/** Identify a four-lane permutation up to rotation, preserving its direction. */
+export function fourLaneCycle(lanes: readonly number[]): string | undefined {
+  if (lanes.length !== 4 || new Set(lanes).size !== 4) return undefined;
+  const start = lanes.indexOf(0);
+  return [...lanes.slice(start), ...lanes.slice(0, start)].join('');
+}
+
 /** Find equally spaced ABAB trills of single taps. Input is sorted by tick. */
 export function tapTrills(notes: readonly ChartNote[], resolution: number, minHeads: number): ChartNote[][] {
   const trills: ChartNote[][] = [];

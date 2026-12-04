@@ -10,7 +10,11 @@ export interface RepeatSpan {
   end: number;
   source: number;
   occurrence: number;
+  similarity?: number;
 }
+
+// The detector accepts similarities from 0.905. Vary the less similar repeats on higher difficulties.
+const CLOSE_REPEAT_SIMILARITY = 0.925;
 
 export function projectStructure(structure: AnalysisStructure, map: BpmMap, offset: number) {
   const sections = structure.sections.filter(section => Number.isFinite(section.energy) && section.energy >= 0 &&
@@ -39,7 +43,7 @@ export function projectStructure(structure: AnalysisStructure, map: BpmMap, offs
     if (start === undefined || end === undefined || source === undefined || sourceEnd === undefined ||
         sourceEnd > start || end - start !== sourceEnd - source || end <= start ||
         repeats.some(known => known.start < end && start < known.end)) continue;
-    repeats.push({ start, end, source, occurrence: repeat.occurrence });
+    repeats.push({ start, end, source, occurrence: repeat.occurrence, similarity: repeat.similarity });
     markers.set(start, { tick: start, name: `반복 ${repeat.occurrence}회차`, kind: 'repeat' });
   }
   repeats.sort((a, b) => a.start - b.start);
@@ -124,17 +128,20 @@ export function reuseRepeatLanes(
   let reused = 0;
   let mirrored = 0;
   let targetOnlyMirrors = 0;
-  for (const { source, start, end, occurrence } of spans) {
+  for (const { source, start, end, occurrence, similarity } of spans) {
     const delta = start - source;
-    const mirror = (difficulty === 'HARD' || difficulty === 'GLIITCH') && occurrence >= 3 && occurrence % 2 === 1;
+    const vary = (difficulty === 'HARD' || difficulty === 'GLIITCH') && (similarity === undefined
+      ? occurrence >= 3 && occurrence % 2 === 1 : similarity < CLOSE_REPEAT_SIMILARITY);
     const changes: LaneChange[] = [];
+    const mirroredSource: LaneChange[] = [];
+    const swappedSource: LaneChange[] = [];
     const ownMirror: LaneChange[] = [];
     let mapped = 0;
     let heads = 0;
     for (const [tick, target] of byTick) {
       if (tick < start || tick >= end) continue;
       heads += target.length;
-      if (mirror) {
+      if (vary) {
         for (const note of target) {
           if (typeof note.lane === 'number') ownMirror.push({ note, lane: note.lane, replacement: 3 - note.lane });
         }
@@ -147,18 +154,30 @@ export function reuseRepeatLanes(
       mapped += b.length;
       for (const [i, note] of b.entries()) {
         const lane = Number(a[i]!.lane);
-        const replacement = mirror ? 3 - lane : lane;
-        if (note.lane !== replacement) changes.push({ note, lane: note.lane, replacement });
+        if (note.lane !== lane) changes.push({ note, lane: note.lane, replacement: lane });
+        if (vary) {
+          if (note.lane !== 3 - lane) mirroredSource.push({ note, lane: note.lane, replacement: 3 - lane });
+          if (note.lane !== (lane ^ 1)) swappedSource.push({ note, lane: note.lane, replacement: lane ^ 1 });
+        }
       }
     }
     if (!heads) continue;
     // If exact source lanes do not fit neighboring input, the target's own mirrored layout can still fit.
-    if (mapped >= 0.8 * heads && tryLanes(changes)) {
-      if (changes.length) {
-        reused++;
-        if (mirror) mirrored++;
+    if (mapped >= 0.8 * heads) {
+      if (vary && tryLanes(mirroredSource)) {
+        if (mirroredSource.length) { reused++; mirrored++; }
+        continue;
       }
-    } else if (ownMirror.length && tryLanes(ownMirror)) {
+      if (vary && tryLanes(swappedSource)) {
+        if (swappedSource.length) reused++;
+        continue;
+      }
+      if (tryLanes(changes)) {
+        if (changes.length) reused++;
+        continue;
+      }
+    }
+    if (ownMirror.length && tryLanes(ownMirror)) {
       mirrored++;
       targetOnlyMirrors++;
     }
