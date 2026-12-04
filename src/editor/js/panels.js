@@ -10,6 +10,7 @@ import { renderSlidePanel } from './slide_panel.js';
 import { normalizeShape } from './note_shape.js';
 import { optionsFor, saveOptions } from './gen_options.js';
 import { fields } from '../../generate/ruleFields.ts';
+import { resolveOptions } from '../../generate/generate.ts';
 import { thumbRules } from '../../generate/rules.ts';
 import { loadSettings, saveSettings } from '../../storage/settingsStore.ts';
 import { nudgeOffset } from './metronome.js';
@@ -96,7 +97,7 @@ export function initPanels() {
   $('btnClear').addEventListener('click', clearNotes);
   $('density').addEventListener('input', (e) => { $('densityVal').textContent = e.target.value + '%'; });
   $('difficulty').addEventListener('change', () => {
-    const g = { EASY: 4, NORMAL: 8, HARD: 16, GLIITCH: 16 }[$('difficulty').value];
+    const g = resolveOptions({ difficulty: $('difficulty').value }).grid_division;
     $('gridSelect').value = String(g);
     S.gridDiv = g;
   });

@@ -5,7 +5,7 @@ import { median } from '../analysis/dsp.ts';
 import type { Candidate } from '../analysis/types.ts';
 import type { SnappedCandidate } from './types.ts';
 import { barStartAt, claimFillRuns, findFillRuns, type ThumbRules } from './rules.ts';
-import { compareCandidatePriority, ONSET_STRENGTH, ONSET_WINDOW_MS, TIME_EPSILON_MS } from './evidence.ts';
+import { compareCandidatePriority, ONSET_WINDOW_MS, TIME_EPSILON_MS } from './evidence.ts';
 
 type BarBudget = { ranked: SnappedCandidate[]; budget: number };
 
@@ -60,14 +60,14 @@ export function snapCandidates(
   step: number,
   toleranceMs: number,
   report?: (stage: 'grid' | 'merged' | 'outside_range' | 'onset_support', tick: number) => void,
-  requireOnsetSupport = false,
+  onsetStrength?: number,
 ): [Map<number, SnappedCandidate>, number] {
   const kept = new Map<number, SnappedCandidate>();
   let dropped = 0;
   for (const c of cands) {
     const localMs = c.time_ms - offsetMs;
     const localTick = bpmMap.msToTick(localMs);
-    const tick = requireOnsetSupport ? snapToTempoGrid(bpmMap, localMs, localTick, step) : pyRound(localTick / step) * step;
+    const tick = onsetStrength !== undefined ? snapToTempoGrid(bpmMap, localMs, localTick, step) : pyRound(localTick / step) * step;
     if (tick < 0) {
       dropped += 1;
       report?.('outside_range', tick);
@@ -81,7 +81,7 @@ export function snapCandidates(
         err > toleranceMs ? bpmMap.msToTickInt(localMs) : tick);
       continue;
     }
-    if (requireOnsetSupport && (c.strength < ONSET_STRENGTH || err > ONSET_WINDOW_MS + TIME_EPSILON_MS)) {
+    if (onsetStrength !== undefined && (c.strength < onsetStrength || err > ONSET_WINDOW_MS + TIME_EPSILON_MS)) {
       report?.('onset_support', tick);
       continue;
     }

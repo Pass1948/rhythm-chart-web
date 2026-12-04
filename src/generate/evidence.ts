@@ -7,6 +7,7 @@ import type { ThumbRules } from './rules.ts';
 const PHRASE_BARS = 4;
 export const ONSET_WINDOW_MS = 30;
 export const ONSET_STRENGTH = 1 / 3;
+export const GLIITCH_ONSET_STRENGTH = 0.25;
 export const TIME_EPSILON_MS = 1e-9;
 
 type Role = keyof RoleScores;
@@ -90,7 +91,7 @@ export function applyMusicalEvidence(
 /** Assign a consistent preferred note type before placement and input limits can constrain it. */
 export function notePromotions(
   candidates: readonly SnappedCandidate[], map: BpmMap, offset: number, rules: ThumbRules,
-  evidence: MusicalEvidence, allowHold: boolean,
+  evidence: MusicalEvidence, allowHold: boolean, difficulty: string,
 ): Map<number, 'chord' | 'hold'> {
   const groups = new Map<string, { heads: number; accents: SnappedCandidate[] }>();
   const promotions = new Map<number, 'chord' | 'hold'>();
@@ -105,7 +106,8 @@ export function notePromotions(
     }
     const beatPhase = (c.tick - entry.tick) % map.resolution;
     const threshold = c.band === 'low' ? evidence.chordThreshold : evidence.highAccentThreshold;
-    const accent = beatPhase === 0 && c.strength >= threshold;
+    const accentStep = difficulty === 'GLIITCH' ? map.resolution / 2 : map.resolution;
+    const accent = beatPhase % accentStep === 0 && c.strength >= threshold;
     const role = c.roles && primaryRole(c.roles);
     if (!role) {
       if (accent) promotions.set(c.tick, 'chord');

@@ -187,3 +187,13 @@ it('keeps every difficulty valid and repeatable after lane flow shaping', () => 
     expect(chartMetrics(first.chart).m13.value ?? 0).toBeLessThan(0.4);
   }
 });
+
+it('keeps closely spaced, supported GLIITCH attacks on the default fine grid', () => {
+  const candidates = [2031.25, 2109.375, 2187.5].map(time => ({ ...scored(time), strength: 0.28 }));
+  const result = generateChart(makeAnalysis(candidates, 96, 0, 10000), {
+    difficulty: 'GLIITCH', four_key_simultaneous: 0, hold_percent: 0,
+  });
+  expect(result.chart.timing.grid_map[0]?.division).toBe(32);
+  expect(result.notes.map(note => note.tick)).toEqual([3120, 3240, 3360]);
+  expect(result.validation).toMatchObject({ error_count: 0, warning_count: 0 });
+});

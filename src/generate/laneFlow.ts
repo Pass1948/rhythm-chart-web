@@ -84,7 +84,7 @@ export function shapeLaneFlow(notes: readonly ChartNote[], map: BpmMap, difficul
   let motionRun: { motion: ReturnType<typeof motifMotion>; start: number; end: number } | undefined;
   const highDifficulty = difficulty === 'HARD' || difficulty === 'GLIITCH';
   const shapeRepeats = difficulty === 'GLIITCH';
-  const movementCosts = shapeRepeats ? [2.6, 0.18, 0.25, 0.54] : [2.6, 0, 0.45, 1.05];
+  const movementCosts = shapeRepeats ? [2.6, 0.75, 0.1, 0.65] : [2.6, 0, 0.45, 1.05];
   const barPressure = highDifficulty ? 0.4 : 0.85;
   const minRepeatGap = map.resolution * GLIITCH_REPEAT_BEATS;
   const seed = [...source.values()].reduce((sum, c) => Math.imul(sum ^ c.tick, 31) + Math.round(c.strength * 1000), 1);

@@ -170,7 +170,7 @@ export function assignNotes(candidates:SnappedCandidate[], map:BpmMap, offset:nu
   const chordsByTick = new Map<number, ChartNote>();
   const byTick=new Map(notes.map(n=>[n.tick,n]));
   const promotions = evidence ? notePromotions(candidates.filter(c => byTick.has(c.tick) && !fillTicks.has(c.tick)),
-    map, offset, r, evidence, opt.ratios.hold > 0) : undefined;
+    map, offset, r, evidence, opt.ratios.hold > 0, opt.difficulty) : undefined;
   let chords=0;
   const localRules={...r,chord:100,hold:100};
   const radius=Math.max(1000,r.maxHold+r.release,300+150*r.run,r.globalGap,r.laneGap,r.handGap,r.chordGap,r.inner);
@@ -192,9 +192,10 @@ export function assignNotes(candidates:SnappedCandidate[], map:BpmMap, offset:nu
     if(!n || fillTicks.has(n.tick)) continue;
     if (promotions && promotions.get(c.tick) !== 'chord') continue;
     const other={...n,id};
-    const lanes=Number(n.lane)<2 ? [2,3]:[0,1];
+    const preferWide = evidence && opt.difficulty === 'GLIITCH';
+    const lanes = Number(n.lane) < 2 ? (preferWide ? [3, 2] : [2, 3]) : [0, 1];
     const local=context(n);
-    if (evidence && local.some(otherNote =>
+    if (evidence && opt.difficulty !== 'GLIITCH' && local.some(otherNote =>
       otherNote.tick > n.tick && otherNote.tick - n.tick < map.resolution / 2)) continue;
     if(lanes.some(lane=>{other.lane=lane;return !thumbIssues([...local,other],map,offset,localRules).length;})) {
       chordsByTick.set(n.tick, other);

@@ -11,7 +11,7 @@ import { snapCandidates, selectByBarBudget } from './noteTypes.ts';
 import { assignNotes } from './lanes4.ts';
 import { fields } from './ruleFields.ts';
 import { generationDifficultyKey, thumbRules } from './rules.ts';
-import { applyMusicalEvidence } from './evidence.ts';
+import { applyMusicalEvidence, GLIITCH_ONSET_STRENGTH, ONSET_STRENGTH } from './evidence.ts';
 import { projectStructure, reuseRhythms } from './structure.ts';
 import { addAutomaticSlides } from './slides.ts';
 import type { CodedDropReasonCount, DropReasonCount, GenerateOptions, GenerateResult, GenerationChangeReason,
@@ -129,7 +129,7 @@ export function generateChart(analysis:AnalysisResult, options:GenerateOptions={
     (stage, tick) => {
       if (stage === 'onset_support') recordReason(reasons.rules, tick, stage);
       else recordReason(reasons[stage], tick);
-    }, hasMusicalEvidence);
+    }, hasMusicalEvidence ? (opt.difficulty === 'GLIITCH' ? GLIITCH_ONSET_STRENGTH : ONSET_STRENGTH) : undefined);
   for (const tick of snapped.keys()) {
     const time=pyRound(map.tickToMs(tick)+offset);
     if(time<start || time>end) {

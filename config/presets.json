@@ -108,16 +108,16 @@
              "globalGap": 85, "handGap": 175, "window": 4}
   },
   "GLIITCH": {
-    "handGap": 150,
-    "laneGap": 200,
-    "globalGap": 90,
+    "handGap": 140,
+    "laneGap": 140,
+    "globalGap": 60,
     "run": 16,
     "window": 4,
     "chordGap": 150,
-    "chord": 15,
-    "nps": 10,
-    "handNps": 6,
-    "holdMs": 350,
+    "chord": 18,
+    "nps": 13,
+    "handNps": 8,
+    "holdMs": 300,
     "beats": 0.75,
     "maxHold": 4000,
     "release": 150,
@@ -128,7 +128,7 @@
   }
 },
   "difficulties": {
-    "GLIITCH": {"name":"Glitch","grid_division":16,"nps_base":7,"max_nps":10,"min_gap_ms":90},
+    "GLIITCH": {"name":"Glitch","grid_division":32,"nps_base":7,"max_nps":13,"min_gap_ms":60},
     "EASY":   {"name": "쉬움",   "grid_division": 4,  "nps_base": 1.5, "max_nps": 3.0,  "min_gap_ms": 250},
     "NORMAL": {"name": "보통",   "grid_division": 8,  "nps_base": 3.0, "max_nps": 6.0,  "min_gap_ms": 150},
     "HARD":   {"name": "어려움", "grid_division": 16, "nps_base": 5.0, "max_nps": 10.0, "min_gap_ms": 100},
