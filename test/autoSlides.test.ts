@@ -5,6 +5,7 @@ import type { ChartNote } from '../src/core/schema.ts';
 import { BpmMap } from '../src/core/timing.ts';
 import { thumbRules } from '../src/generate/rules.ts';
 import { addAutomaticSlides } from '../src/generate/slides.ts';
+import type { RepeatSpan } from '../src/generate/structure.ts';
 import { generateChart } from '../src/generate/index.ts';
 import { npsStats } from '../src/generate/generate.ts';
 import { analyzeAudio } from '../src/analysis/analyze.ts';
@@ -34,7 +35,7 @@ function fixture(notes: ChartNote[], difficulty = 'HARD') {
     source.set(note.tick, { time_ms: map.tickToMs(note.tick), strength: 0.7, band: 'mid',
       duration_ms: 1100, sustain_ms_role: 1100, roles: harmonic });
   }
-  const generate = (repeats: { start: number; end: number; source: number; occurrence: number }[] = []) =>
+  const generate = (repeats: RepeatSpan[] = []) =>
     addAutomaticSlides(chart, map, source, thumbRules(difficulty), { sections: [], repeats });
   return { chart, map, source, generate };
 }
@@ -105,6 +106,26 @@ describe('automatic slide postprocessing', () => {
     }, { endTick: 76_800, rests: [], holdPercent: 9 });
     expect(result.notes.slice(0, 2).map(note => [note.lane, note.slide_points?.[0]?.lane])).toEqual([[0, 1], [3, 2]]);
     expect(result.stats).toMatchObject({ sustained_slides: 2, mirrored_repeats: 1 });
+  });
+
+  it('keeps the assigned lanes when joining holds in a close musical repeat', () => {
+    const input = [hold(1, 3840, 0), hold(2, 5280, 1),
+      hold(3, 19200, 0), hold(4, 20640, 1), ...pad()];
+    const { generate } = fixture(input);
+    const result = generate([{ source: 3840, start: 19200, end: 26880, occurrence: 2, similarity: 0.98 }]);
+    expect(result.notes.slice(0, 2).map(note => [note.lane, note.slide_points?.[0]?.lane]))
+      .toEqual([[0, 1], [0, 1]]);
+    expect(result.stats).toMatchObject({ slides: 2, mirrored_repeats: 0 });
+  });
+
+  it('keeps both close-repeat heads when the sustained slide fails at the second release', () => {
+    const input = [hold(1, 3840, 0), hold(2, 19_200, 0), tap(3, 21_120, 1), ...pad()];
+    const { chart, map, source } = fixture(input, 'GLIITCH');
+    const result = addAutomaticSlides(chart, map, source, thumbRules('GLIITCH'), {
+      sections: [], repeats: [{ source: 3840, start: 19_200, end: 26_880, occurrence: 2, similarity: 0.98 }],
+    }, { endTick: 76_800, rests: [], holdPercent: 9 });
+    expect(result.notes).toEqual(input);
+    expect(result.stats.slides).toBe(0);
   });
 
   it('connects sustained adjacent holds at the original onset and exports the existing slide format', () => {
@@ -221,9 +242,9 @@ describe('automatic slide postprocessing', () => {
   it('takes repeat information through generation, Unity export and the play simulation', () => {
     const analysis = repeatingSlideAnalysis();
     const result = generateChart(analysis, { difficulty: 'GLIITCH' });
-    expect(result.stats.slides).toMatchObject({ slides: 2, checkpoints: 2, mirrored_repeats: 1 });
+    expect(result.stats.slides).toMatchObject({ slides: 2, checkpoints: 2, mirrored_repeats: 0 });
     expect(result.notes.filter(note => note.slide_points).map(note => [note.lane, note.slide_points![0]!.lane]))
-      .toEqual([[0, 2], [3, 1]]);
+      .toEqual([[0, 2], [0, 2]]);
     expect(chartMetrics(result.chart, analysis).m6.value).toBe(1);
     const disconnected = { ...analysis, candidates: analysis.candidates.map(candidate =>
       candidate.time_ms === 2500 ? { ...candidate, sustain_ms_role: 1000 } : candidate) };
@@ -244,7 +265,7 @@ describe('automatic slide postprocessing', () => {
     expect(first.time_ms + first.sustain_ms_role!).toBeCloseTo(second.time_ms, 0);
     expect(first.time_ms + first.sustain_ms_continuous!).toBeGreaterThan(second.time_ms + 35);
     const generated = generateChart(found, { difficulty: 'GLIITCH' });
-    expect(generated.stats.slides).toMatchObject({ slides: 3, checkpoints: 3, mirrored_repeats: 1 });
+    expect(generated.stats.slides).toMatchObject({ slides: 3, checkpoints: 3, mirrored_repeats: 0 });
     expect(generated.validation).toMatchObject({ error_count: 0, warning_count: 0 });
     const disconnected = samples.slice();
     disconnected.fill(0, Math.round(3400 * sr / 1000), Math.round(3500 * sr / 1000));

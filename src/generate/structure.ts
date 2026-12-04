@@ -14,7 +14,7 @@ export interface RepeatSpan {
 }
 
 // The detector accepts similarities from 0.905. Vary the less similar repeats on higher difficulties.
-const CLOSE_REPEAT_SIMILARITY = 0.925;
+export const CLOSE_REPEAT_SIMILARITY = 0.925;
 
 export function projectStructure(structure: AnalysisStructure, map: BpmMap, offset: number) {
   const sections = structure.sections.filter(section => Number.isFinite(section.energy) && section.energy >= 0 &&
