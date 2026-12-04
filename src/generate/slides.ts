@@ -15,18 +15,26 @@ import type { RepeatSpan } from './structure.ts';
 const RECT_STRENGTH = 0.8;
 const MAX_HOLD_HEADS = 4;
 const SECTION_LIMIT = 2;
+const SECONDARY_TAP_STRENGTH = 0.6;
+const MAX_OMITTED_SECONDARY_TAPS = 4;
 
 export interface AutomaticSlideStats {
   eligible_groups: number;
   slides: number;
   checkpoints: number;
   mirrored_repeats: number;
+  sustained_slides: number;
 }
 
 type Lane = SlidePoint['lane'];
 type SongStructure = { sections: AnalysisStructure['sections']; repeats: readonly RepeatSpan[] };
 type Hold = ChartNote & { type: 'hold'; lane: Lane; length_tick: number };
-type Draft = { holds: Hold[]; note: ChartNote & { slide_points: SlidePoint[] } };
+type Draft = {
+  replaced: ChartNote[];
+  note: ChartNote & { slide_points: SlidePoint[] };
+  omittedTaps?: ChartNote[];
+};
+type SlideLimits = { endTick: number; rests: readonly { start: number; end: number }[]; holdPercent?: number };
 
 function isPlainHold(note: ChartNote): note is Hold {
   return note.type === 'hold' && (note.lane === 0 || note.lane === 1 || note.lane === 2 || note.lane === 3) &&
@@ -41,7 +49,7 @@ function releaseWindowIsClear(notes: ChartNote[], draft: Draft, glitch: boolean,
   const finalHand = hand(slide.slide_points.at(-1)!.lane);
   const crosses = slide.slide_points.some(point => hand(point.lane) !== startHand);
   return notes.every(other => {
-    if (draft.holds.includes(other as Hold)) return true;
+    if (draft.replaced.includes(other)) return true;
     const sameHandAtTail = typeof other.lane !== 'number' || hand(other.lane) === finalHand;
     if (sameHandAtTail && other.tick >= tail && other.tick < tail + beat / 4) return false;
     const during = other.tick < tail && (other.tick >= slide.tick || noteEndTick(other) > slide.tick);
@@ -63,19 +71,21 @@ function thumbSlideTimes(notes: ChartNote[], toMs: (tick: number) => number) {
   return times;
 }
 
-/** Merge existing, audio-backed holds and validate every accepted proposal transactionally. */
+/** Validate each proposed slide before replacing any ordinary notes. */
 export function addAutomaticSlides(
   chart: ChartV2, map: BpmMap, evidence: ReadonlyMap<number, Candidate>, rules: ThumbRules,
   structure?: SongStructure,
-  limits?: { endTick: number; rests: readonly { start: number; end: number }[] },
-): { notes: ChartNote[]; stats: AutomaticSlideStats } {
+  limits?: SlideLimits,
+): { notes: ChartNote[]; stats: AutomaticSlideStats; omitted: ChartNote[] } {
   const diff = chart.difficulties[0]!;
   let notes = diff.notes;
-  const stats = { eligible_groups: 0, slides: 0, checkpoints: 0, mirrored_repeats: 0 };
+  const stats = { eligible_groups: 0, slides: 0, checkpoints: 0, mirrored_repeats: 0, sustained_slides: 0 };
+  const omitted: ChartNote[] = [];
   const difficulty = generationDifficultyKey(diff.name);
   const glitch = difficulty === 'GLIITCH';
   const songLimit = glitch ? 8 : 4;
-  if (difficulty !== 'HARD' && !glitch) return { notes, stats };
+  const holdPercent = limits?.holdPercent ?? 0;
+  if (difficulty !== 'HARD' && !glitch) return { notes, stats, omitted };
 
   const beat = map.resolution;
   const audioMs = (tick: number) => map.tickToMs(tick) + chart.song.audio_offset_ms;
@@ -86,6 +96,14 @@ export function addAutomaticSlides(
   const sectionCounts = new Map<number, number>();
   const sections = structure?.sections ?? [];
   const repeats = structure?.repeats ?? [];
+  const tailStep = beat / 4;
+  const soundTail = (tick: number, end: number) => {
+    const endTick = map.msToTick(end - chart.song.audio_offset_ms);
+    return tick + tailStep * Math.floor((endTick - tick + 1e-7) / tailStep);
+  };
+  const fitsRange = (start: number, tail: number) =>
+    !limits || (tail <= limits.endTick && !limits.rests.some(rest => rest.end > start && rest.start < tail));
+  const fitsTail = (point: number, tail: number) => tail - point >= tailStep && audioMs(tail) - audioMs(point) >= 200;
 
   const draftSlide = (group: Hold[], template?: Draft): Draft | undefined => {
     const first = group[0]!;
@@ -110,13 +128,9 @@ export function addAutomaticSlides(
               Math.max(nextAudio, audioMs(next.tick)) + SLIDE_CONTINUITY_MS) return undefined;
       }
     }
-    const tailStep = beat / 4;
     const lastSoundEnd = roleSustainEndMs(recorded.at(-1)!)!;
-    const soundTick = map.msToTick(lastSoundEnd - chart.song.audio_offset_ms);
-    const tail = Math.max(noteEndTick(last),
-      last.tick + tailStep * Math.floor((soundTick - last.tick + 1e-7) / tailStep));
-    if (tail - last.tick < tailStep || audioMs(tail) - audioMs(last.tick) < 200 ||
-        (limits && (tail > limits.endTick || limits.rests.some(rest => rest.end > last.tick && rest.start < tail))) ||
+    const tail = Math.max(noteEndTick(last), soundTail(last.tick, lastSoundEnd));
+    if (!fitsTail(last.tick, tail) || !fitsRange(last.tick, tail) ||
         (template && template.note.length_tick !== tail - first.tick)) return undefined;
     const lane = template ? (3 - Number(template.note.lane)) as Lane : first.lane;
     const points: SlidePoint[] = [];
@@ -144,7 +158,7 @@ export function addAutomaticSlides(
       if (templatePoint && (offset_tick !== templatePoint.offset_tick || (templatePoint.shape === 'rect' && !strong))) return undefined;
       points.push({ lane: target, offset_tick, shape: templatePoint?.shape ?? (strong ? 'rect' : 'slant') });
     }
-    return { holds: group, note: { ...first, lane, length_tick: tail - first.tick, slide_points: points } };
+    return { replaced: group, note: { ...first, lane, length_tick: tail - first.tick, slide_points: points } };
   };
 
   const sectionKey = (tick: number): number => {
@@ -162,11 +176,12 @@ export function addAutomaticSlides(
   const accept = (draft: Draft, mirrored: boolean): boolean => {
     const key = sectionKey(draft.note.tick);
     if (stats.slides >= songLimit || (sectionCounts.get(key) ?? 0) >= SECTION_LIMIT ||
-        draft.holds.some(note => used.has(note.id)) || !releaseWindowIsClear(notes, draft, glitch, beat)) return false;
-    const ids = new Set(draft.holds.map(note => note.id));
+        draft.replaced.some(note => used.has(note.id)) || !releaseWindowIsClear(notes, draft, glitch, beat)) return false;
+    const ids = new Set(draft.replaced.map(note => note.id));
     const proposed = notes.map(note => note.id === draft.note.id ? draft.note : note)
       .filter(note => note.id === draft.note.id || !ids.has(note.id))
       .sort((a, b) => a.tick - b.tick || Number(a.lane) - Number(b.lane));
+    if (draft.omittedTaps && proposed.filter(note => note.type === 'hold').length > proposed.length * holdPercent / 100) return false;
     baseline ??= new Set(chartIssues(diff.notes).map(issueKey));
     if (chartIssues(proposed).some(issue => issue.note_ids.includes(draft.note.id) || !baseline!.has(issueKey(issue)))) return false;
     const timings = thumbSlideTimes(proposed, toMs);
@@ -177,6 +192,10 @@ export function addAutomaticSlides(
     stats.slides++;
     stats.checkpoints += draft.note.slide_points.length;
     if (mirrored) stats.mirrored_repeats++;
+    if (draft.omittedTaps) {
+      stats.sustained_slides++;
+      omitted.push(...draft.omittedTaps);
+    }
     return true;
   };
 
@@ -193,7 +212,7 @@ export function addAutomaticSlides(
         const targetIndex = holdsAt.get(first.tick + delta);
         if (targetIndex === undefined) return [];
         const target = holds.slice(targetIndex, targetIndex + length);
-        if (target.length !== length || target.some((note, i) => note.tick !== draft.holds[i]!.tick + delta) ||
+        if (target.length !== length || target.some((note, i) => note.tick !== draft.replaced[i]!.tick + delta) ||
             noteEndTick(target.at(-1)!) > span.end) return [];
         const mirrored = draftSlide(target, draft);
         return mirrored ? [mirrored] : [];
@@ -204,10 +223,106 @@ export function addAutomaticSlides(
   stats.eligible_groups = drafts.length;
   // Spend the conservative song quota on recognizably repeated shapes first.
   drafts.sort((a, b) => b.mirrors.length - a.mirrors.length ||
-    a.draft.note.tick - b.draft.note.tick || b.draft.holds.length - a.draft.holds.length);
+    a.draft.note.tick - b.draft.note.tick || b.draft.replaced.length - a.draft.replaced.length);
   for (const { draft, mirrors } of drafts) {
     if (stats.slides >= songLimit) break;
     if (accept(draft, false)) for (const mirror of mirrors) accept(mirror, true);
   }
-  return { notes, stats };
+  if (holdPercent > 0 && stats.slides < songLimit) {
+    const sustainedDrafts = new Map<number, Draft[]>();
+    const assigned = [...notes].sort((a, b) => a.tick - b.tick);
+    for (const head of assigned) {
+      if (head.slide_points?.length || typeof head.lane !== 'number' || used.has(head.id)) continue;
+      const sound = evidence.get(head.tick);
+      if (!sound?.roles || Math.abs(sound.time_ms - audioMs(head.tick)) > ONSET_WINDOW_MS + 1e-9) continue;
+      const role = primaryRole(sound.roles);
+      if (role === 'perc') continue;
+      const ordinaryEnd = roleSustainEndMs(sound);
+      const tails = new Set([ordinaryEnd, roleSustainEndMs(sound, true)]);
+      const headDrafts: Draft[] = [];
+      for (const end of tails) {
+        if (end === undefined) continue;
+        const tail = soundTail(head.tick, end);
+        if (tail < noteEndTick(head) || audioMs(tail) - audioMs(head.tick) > rules.maxHold || !fitsRange(head.tick, tail)) continue;
+        const occupied = assigned.filter(note => note.id !== head.id && note.tick >= head.tick && note.tick < tail);
+        const weakSecondaryTap = (note: ChartNote) => {
+          const other = evidence.get(note.tick);
+          return note.type === 'tap' && note.tick !== head.tick && other?.roles &&
+            other.strength < SECONDARY_TAP_STRENGTH && primaryRole(other.roles) !== role &&
+            !occupied.some(peer => peer.id !== note.id && peer.tick === note.tick);
+        };
+        for (const lane of [head.lane as Lane, (3 - head.lane) as Lane]) {
+          const blocked = occupied.filter(note => !glitch || note.type !== 'tap' ||
+            typeof note.lane !== 'number' || (note.lane < 2) === (lane < 2));
+          if (occupied.some(note => note.tick === head.tick) || blocked.some(note => note.type !== 'tap')) continue;
+          const firstLane = (lane ^ 1) as Lane;
+          const pointTicks = new Set(blocked.filter(note => {
+            const attack = evidence.get(note.tick);
+            return attack && Math.abs(attack.time_ms - audioMs(note.tick)) <= ONSET_WINDOW_MS + 1e-9;
+          }).map(note => note.tick));
+          // The analyzer only supplies a longer estimate when the same sound survives a reattack.
+          if (ordinaryEnd !== undefined && end >= ordinaryEnd + SLIDE_CONTINUITY_MS) {
+            pointTicks.add(map.msToTickInt(ordinaryEnd - chart.song.audio_offset_ms));
+          }
+          for (const [index, entry] of map.entries.entries()) {
+            const start = Math.max(head.tick + beat / 2, entry.tick);
+            const endTick = Math.min(tail, map.entries[index + 1]?.tick ?? Infinity);
+            for (let tick = entry.tick + Math.ceil((start - entry.tick) / beat) * beat; tick < endTick; tick += beat) {
+              pointTicks.add(tick);
+            }
+          }
+          const points: SlidePoint[] = [...pointTicks].sort((a, b) => a - b)
+            .filter(tick => tick - head.tick >= beat / 2 && audioMs(tick) - audioMs(head.tick) >= 300 && fitsTail(tick, tail))
+            .map(tick => {
+              const attack = evidence.get(tick);
+              const strong = attack && attack.strength >= RECT_STRENGTH &&
+                Math.abs(attack.time_ms - audioMs(tick)) <= ONSET_WINDOW_MS + 1e-9;
+              return { lane: firstLane, offset_tick: tick - head.tick, shape: strong ? 'rect' : 'slant' };
+            });
+          for (const [i, point] of points.entries()) {
+            const next = points.slice(i + 1).filter(candidate => {
+              const gap = candidate.offset_tick - point.offset_tick;
+              return gap >= (glitch ? beat / 2 : beat) &&
+                audioMs(head.tick + candidate.offset_tick) - audioMs(head.tick + point.offset_tick) >= (glitch ? 300 : 400);
+            });
+            for (const path of [[point], ...next.map(candidate => [point, { ...candidate, lane }])]) {
+              const displaced = blocked.filter(note => !path.some(p => head.tick + p.offset_tick === note.tick));
+              if (displaced.length > MAX_OMITTED_SECONDARY_TAPS || displaced.some(note => !weakSecondaryTap(note))) continue;
+              headDrafts.push({ replaced: [head, ...blocked], omittedTaps: displaced,
+                note: { ...head, type: 'hold', lane, length_tick: tail - head.tick, slide_points: path } });
+            }
+          }
+        }
+      }
+      if (headDrafts.length) sustainedDrafts.set(head.tick, headDrafts);
+    }
+
+    const cost = (draft: Draft) => draft.omittedTaps?.length ?? 0;
+    const sameShape = (source: Draft, target: Draft) => source.note.length_tick === target.note.length_tick &&
+      Number(source.note.lane) + Number(target.note.lane) === 3 &&
+      source.note.slide_points.length === target.note.slide_points.length &&
+      source.note.slide_points.every(({ lane, offset_tick, shape }, i) => {
+        const point = target.note.slide_points[i]!;
+        return lane + point.lane === 3 && offset_tick === point.offset_tick && shape === point.shape;
+      });
+    const proposals = [...sustainedDrafts.values()].flat().flatMap(draft => {
+      if (draft.note.lane !== draft.replaced[0]!.lane) return []; // Only a repeat can mirror the original head.
+      const tick = draft.note.tick;
+      if (repeats.some(span => span.start <= tick && tick < span.end &&
+        sustainedDrafts.has(tick - span.start + span.source))) return [];
+      const mirrors = repeats.flatMap(span => {
+        if (tick < span.source || noteEndTick(draft.note) > span.source + span.end - span.start) return [];
+        const mirror = sustainedDrafts.get(tick + span.start - span.source)?.find(target => sameShape(draft, target));
+        return mirror ? [mirror] : [];
+      });
+      return [{ draft, mirrors }];
+    });
+    proposals.sort((a, b) => b.mirrors.length - a.mirrors.length || cost(a.draft) - cost(b.draft) ||
+      b.draft.note.slide_points.length - a.draft.note.slide_points.length || a.draft.note.tick - b.draft.note.tick);
+    for (const { draft, mirrors } of proposals) {
+      if (stats.slides >= songLimit) break;
+      if (accept(draft, false)) for (const mirror of mirrors) accept(mirror, true);
+    }
+  }
+  return { notes, stats, omitted };
 }

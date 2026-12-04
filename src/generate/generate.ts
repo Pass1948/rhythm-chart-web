@@ -176,11 +176,19 @@ export function generateChart(analysis:AnalysisResult, options:GenerateOptions={
   chart.difficulties=[{name:opt.difficulty,level:0,notes:assigned}];
   const automatic = hasMusicalEvidence && (opt.difficulty === 'HARD' || opt.difficulty === 'GLIITCH')
     ? addAutomaticSlides(chart, map, snapped, opt.rules, structure, {
-      endTick: map.msToTick(end - offset), rests: evidence?.rests ?? [],
+      endTick: map.msToTick(end - offset), rests: evidence?.rests ?? [], holdPercent: opt.ratios.hold,
     }) : undefined;
   const notes = automatic?.notes ?? assigned;
   chart.difficulties[0]!.notes = notes;
-  const stats=typeStats(notes), kept=new Set(assigned.map(n=>n.tick));
+  const omitted = new Set(automatic?.omitted.map(note => note.tick));
+  const stats=typeStats(notes), kept=new Set(assigned.filter(note => !omitted.has(note.tick)).map(n=>n.tick));
+  for (const note of automatic?.omitted ?? []) {
+    const { tick, id } = note;
+    const code = 'slide_secondary_tap';
+    changeReasons.push({ change_index: changes.length, tick, stage: 'rules', code, note_id: id });
+    changes.push({ tick, action: '슬라이드 지속 구간에서 보조 단타 제외' });
+    recordReason(reasons.rules, tick, code);
+  }
   if (automatic) stats.slides = automatic.stats;
   for (const note of notes) {
     if (note.slide_points?.length) changes.push({ tick: note.tick, action: '슬라이드 롱노트' });
@@ -189,8 +197,10 @@ export function generateChart(analysis:AnalysisResult, options:GenerateOptions={
     if (!kept.has(tick)) recordReason(reasons.repair_excluded, tick, code);
   }
   reasons.kept_candidates = kept.size;
-  // A merged hold head remains a playable input at its slide checkpoint.
-  reasons.extra_chord_notes = assigned.length - kept.size;
+  // A checkpoint at a selected onset represents one input, including a former chord.
+  const retainedCheckpoints = notes.reduce((count, note) => count +
+    (note.slide_points?.filter(point => kept.has(note.tick + point.offset_tick)).length ?? 0), 0);
+  reasons.extra_chord_notes = notes.length + retainedCheckpoints - kept.size;
   stats.drop_reasons = reasons;
   if (structure && repeatRhythms) {
     stats.structure = {
