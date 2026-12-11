@@ -13,7 +13,7 @@ import { ANALYSIS_SR } from '../prepare.ts';
 import type { Candidate } from '../types.ts';
 
 /** 빈 → 음 이름(0~11, 도=0) 표. 사용하지 않는 빈은 -1 */
-function buildPitchClassTable(): Int8Array {
+export function buildPitchClassTable(): Int8Array {
   const table = new Int8Array(BINS).fill(-1);
   for (let k = 0; k < BINS; k++) {
     const f = binHz(k, ANALYSIS_SR);

@@ -29,6 +29,12 @@ export interface HpssParams {
   maskPower: number;
 }
 
+export function percussionMask(harmonic: number, percussive: number, power = HPSS.maskPower): number {
+  const hp = power === 2 ? harmonic * harmonic : Math.pow(harmonic, power);
+  const pp = power === 2 ? percussive * percussive : Math.pow(percussive, power);
+  return pp / (hp + pp + HPSS.eps);
+}
+
 /** 홀수로 맞춘다(최소 3) */
 function oddAtLeast3(n: number): number {
   const m = Math.max(3, Math.floor(n));
@@ -83,7 +89,6 @@ export function runHpss(
   const harm = new Float32Array(BINS);
   const frame: HpssFrame = { t: 0, mag: ring[0]!, perc, harm };
   const midIdx = r; // 정렬된 창의 가운데 위치
-  const eps = HPSS.eps;
 
   for (let c = 0; c < F; c++) {
     if ((c & 0x1ff) === 0) {
@@ -94,11 +99,7 @@ export function runHpss(
     for (let k = 0; k < BINS; k++) harmMed[k] = win[k * W + midIdx]!;
     medianFilter1d(cur, percMed, fw, scratch);
     for (let k = 0; k < BINS; k++) {
-      const h = harmMed[k]!;
-      const p = percMed[k]!;
-      const hp = pw === 2 ? h * h : Math.pow(h, pw);
-      const pp = pw === 2 ? p * p : Math.pow(p, pw);
-      const maskP = pp / (hp + pp + eps);
+      const maskP = percussionMask(harmMed[k]!, percMed[k]!, pw);
       const m = cur[k]!;
       perc[k] = m * maskP;
       harm[k] = m - perc[k]!;

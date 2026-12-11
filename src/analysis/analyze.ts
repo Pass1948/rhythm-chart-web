@@ -5,7 +5,9 @@
 import { analyzeBeats, gridFitStats, refineWithOnsets } from './beats.ts';
 import { computeFeatures, computeFeaturesAsync, selectCandidates } from './detect.ts';
 import { getMode } from './modeRegistry.ts';
-import './modes/index.ts'; // 01b가 새 분석 모드를 등록하는 자리(01a에서는 비어 있음)
+import { detectVocal, usesBuiltInCandidates } from './modes/index.ts';
+import { collectRoles } from './modes/roles.ts';
+import type { ModeAnalyzeOptions } from './modes/vocal.ts';
 import { throwIfAborted } from './dsp.ts';
 import { ANALYSIS_SR, waveformSummary } from './prepare.ts';
 import { ANALYSIS_VERSION, AnalysisError, BASE_DETECTORS, DEFAULT_ANALYZE_OPTIONS } from './types.ts';
@@ -52,6 +54,7 @@ export async function analyzeAudio(
     if (yielder) await yielder();
   };
   const opt = normalizeOptions(options);
+  const modeFn = getMode(opt.detector);
   const report: ProgressFn = onProgress ?? (() => undefined);
   throwIfAborted(signal);
 
@@ -69,7 +72,14 @@ export async function analyzeAudio(
 
   report(0.05, '소리의 변화를 분석하는 중');
   const featProgress = (f: number): void => report(0.05 + 0.6 * f, '소리의 변화를 분석하는 중');
-  const feats = yielder ? await computeFeaturesAsync(samples, yielder, featProgress, signal) : computeFeatures(samples, featProgress, signal);
+  const stereo = (opt as ModeAnalyzeOptions).stereo;
+  const compatibleStereo = stereo?.left.length === samples.length && stereo.right.length === samples.length ? stereo : undefined;
+  const roles = usesBuiltInCandidates(modeFn)
+    ? collectRoles(samples.length, compatibleStereo, modeFn === detectVocal)
+    : undefined;
+  const feats = yielder
+    ? await computeFeaturesAsync(samples, yielder, featProgress, signal, roles?.visit)
+    : computeFeatures(samples, featProgress, signal, roles?.visit);
   throwIfAborted(signal);
   await pause();
 
@@ -89,12 +99,14 @@ export async function analyzeAudio(
   await pause();
 
   report(0.85, '노트 후보를 정리하는 중');
-  const modeFn = getMode(opt.detector);
   let cands: Candidate[];
   const modeWarnings: string[] = [];
   if (modeFn) {
     // 01b 등에서 등록한 분석 모드가 있으면 그 방식으로 후보를 만든다
-    const made = await modeFn({ samples, features: feats, options: opt, report, signal });
+    const modeCtx = { samples, features: feats, options: opt, report, signal };
+    const made = await modeFn(
+      modeFn === detectVocal && compatibleStereo ? { ...modeCtx, visitCenter: roles?.visitCenter } : modeCtx,
+    );
     cands = Array.isArray(made) ? made : made.candidates;
     if (!Array.isArray(made) && made.warnings) modeWarnings.push(...made.warnings);
   } else if (opt.detector === 'hybrid' && opt.sensitivity === 60 && opt.minGapMs === 75) {
@@ -127,6 +139,7 @@ export async function analyzeAudio(
   const warnings = [...beats.warnings, ...modeWarnings];
   if (leadMs > 1000) warnings.push(`곡 앞부분에 ${(leadMs / 1000).toFixed(1)}초의 무음이 있습니다.`);
   if (cands.length < 10) warnings.push('소리가 시작되는 지점이 거의 없습니다. 지점 민감도를 올려 보세요.');
+  roles?.annotate(cands, tempoCands);
   report(1, '분석이 끝났습니다.');
   return {
     version: ANALYSIS_VERSION,

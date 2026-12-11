@@ -109,8 +109,13 @@ export class CenterSpectrumStream {
 
   /** 다음 프레임의 중앙 성분 크기를 out.center 에 채운다. 끝났으면 false. */
   read(out: CenterFrame): boolean {
-    const t = this.next;
-    if (t >= this.frames) return false;
+    if (this.next >= this.frames) return false;
+    this.readAt(this.next++, out);
+    return true;
+  }
+
+  /** 지정한 프레임의 중앙 성분을 읽는다. 순차 읽기 위치는 유지한다. */
+  readAt(t: number, out: CenterFrame): void {
     const { re, im, win, left, right } = this;
     const s = t * HOP - N_FFT / 2;
     for (let i = 0; i < N_FFT; i++) {
@@ -138,7 +143,5 @@ export class CenterSpectrumStream {
     }
     out.midEnergy = midE;
     out.sideEnergy = sideE;
-    this.next++;
-    return true;
   }
 }

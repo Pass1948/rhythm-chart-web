@@ -4,6 +4,7 @@
  */
 import type { Features } from './detect.ts';
 import type { AnalyzeOptions, Candidate, DetectorId, ProgressFn } from './types.ts';
+import type { CenterFrame } from './modes/stft.ts';
 
 /** 모드가 받는 재료: 소리, 이미 계산된 기본 특징값, 사용자 옵션 */
 export interface ModeContext {
@@ -12,6 +13,7 @@ export interface ModeContext {
   options: AnalyzeOptions;
   report: ProgressFn;
   signal?: AbortSignal;
+  visitCenter?: (frame: number, spectrum: CenterFrame) => void;
 }
 
 /** 모드 함수: 노트 후보 목록(시간순)을 돌려준다. 안내할 말이 있으면 warnings 에 쉬운 한국어로 넣는다. */

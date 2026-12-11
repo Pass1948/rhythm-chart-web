@@ -93,9 +93,12 @@ class FrameSpectra {
   }
 }
 
+/** STFT 소비자는 콜백 동안만 프레임을 읽을 수 있다. */
+type SpectrumVisitor = (frame: number, mag: Float32Array) => void;
+
 /** STFT에서 5종 검출 함수(정규화 전→후)와 대역별 변화량·에너지를 한 번에 계산한다. */
-export function computeFeatures(y22: Float32Array, onProgress?: (frac: number) => void, signal?: AbortSignal): Features {
-  const it = computeFeaturesSteps(y22, onProgress, signal);
+export function computeFeatures(y22: Float32Array, onProgress?: (frac: number) => void, signal?: AbortSignal, visit?: SpectrumVisitor): Features {
+  const it = computeFeaturesSteps(y22, onProgress, signal, visit);
   for (;;) {
     const r = it.next();
     if (r.done) return r.value;
@@ -111,8 +114,9 @@ export async function computeFeaturesAsync(
   yielder: () => Promise<void>,
   onProgress?: (frac: number) => void,
   signal?: AbortSignal,
+  visit?: SpectrumVisitor,
 ): Promise<Features> {
-  const it = computeFeaturesSteps(y22, onProgress, signal);
+  const it = computeFeaturesSteps(y22, onProgress, signal, visit);
   for (;;) {
     const r = it.next();
     if (r.done) return r.value;
@@ -121,7 +125,7 @@ export async function computeFeaturesAsync(
 }
 
 /** 실제 계산 본체(제너레이터). 512 프레임마다 한 번 yield 한다. */
-function* computeFeaturesSteps(y22: Float32Array, onProgress?: (frac: number) => void, signal?: AbortSignal): Generator<void, Features, void> {
+function* computeFeaturesSteps(y22: Float32Array, onProgress?: (frac: number) => void, signal?: AbortSignal, visit?: SpectrumVisitor): Generator<void, Features, void> {
   const frames = 1 + Math.floor(y22.length / HOP);
   const bins = N_FFT / 2 + 1;
   const freq = new Float64Array(bins);
@@ -155,6 +159,7 @@ function* computeFeaturesSteps(y22: Float32Array, onProgress?: (frac: number) =>
   const bandPow = [0, 0, 0];
 
   const handle = (t: number, cur: Float32Array): void => {
+    visit?.(t, cur);
     const prev = t - DIFF_LAG <= 0 ? firstMag : ring[(t - DIFF_LAG) % ringSize]!;
     let totMix = 0;
     let totBass = 0;

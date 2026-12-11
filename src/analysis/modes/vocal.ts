@@ -6,7 +6,7 @@
  */
 import { BINS, CenterSpectrumStream, MonoSpectrumStream, binRange } from './stft.ts';
 import type { CenterFrame } from './stft.ts';
-import { APPROX_NOTICE, MONO_VOCAL_NOTICE, VOCAL } from './modeConfig.ts';
+import { APPROX_NOTICE, MONO_VOCAL_NOTICE, VOCAL, hasStereoEnergy } from './modeConfig.ts';
 import { buildCandidates, scaleOf } from './candidates.ts';
 import { progressInRange } from './drums.ts';
 import type { ModeContext } from '../modeRegistry.ts';
@@ -76,10 +76,11 @@ export function detectVocal(ctx: ModeContext): { candidates: Candidate[]; warnin
         report(t / frames);
       }
       handle(t, frame.center);
+      ctx.visitCenter?.(t, frame);
       midSum += frame.midEnergy;
       sideSum += frame.sideEnergy;
     }
-    stereoUsed = midSum > 0 && sideSum / midSum >= VOCAL.monoSideRatio;
+    stereoUsed = hasStereoEnergy(midSum, sideSum);
     // 시작 지점 보정용: 가운데 소리((L+R)/2)의 목소리 대역
     const mid = new Float32Array(y.length);
     for (let i = 0; i < mid.length; i++) mid[i] = 0.5 * (stereo.left[i]! + stereo.right[i]!);

@@ -40,6 +40,13 @@ export interface AnalyzeOptions {
 
 export const DEFAULT_ANALYZE_OPTIONS: AnalyzeOptions = { detector: 'hybrid', sensitivity: 60, minGapMs: 75, manual: null };
 
+/** 후보 부근의 타악·화음·보컬 근사 증거(각각 0~1, 합이 1일 필요는 없다). */
+export interface RoleScores {
+  perc: number;
+  harm: number;
+  vocal: number;
+}
+
 /** 노트 후보 한 개 (원본 Candidate.to_dict) */
 export interface Candidate {
   /** 소리가 시작되는 시각(음원 기준 ms, 소수 둘째 자리) */
@@ -49,6 +56,10 @@ export interface Candidate {
   band: Band;
   /** 소리가 이어지는 길이(ms, 소수 첫째 자리) */
   duration_ms: number;
+  /** 같은 분석 버전의 이전 캐시에는 이 필드와 sustain_ms_role이 없을 수 있다. */
+  roles?: RoleScores;
+  /** 가장 높은 성분 점수의 에너지로 잰 지속시간(ms, 소수 첫째 자리). */
+  sustain_ms_role?: number;
 }
 
 export interface BpmCandidate {
